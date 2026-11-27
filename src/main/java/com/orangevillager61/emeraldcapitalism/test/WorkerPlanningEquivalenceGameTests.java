@@ -3,7 +3,6 @@ package com.orangevillager61.emeraldcapitalism.test;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageLibraryStructurePlacer;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageLumbermillStructurePlacer;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRoadPathGenerator;
-import com.orangevillager61.emeraldcapitalism.world.villagefarms.ChunkLoadBudget;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageTerrain;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageTerrainSnapshot;
 import com.orangevillager61.emeraldcapitalism.world.villagefarms.FarmPlacement;
@@ -12,6 +11,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -93,33 +95,64 @@ public final class WorkerPlanningEquivalenceGameTests {
     public static void lumbermillPathStartsOnTheGroundAtItsDoor(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         BlockPos bell = helper.absolutePos(new BlockPos(1, 1, 1));
-        List<int[]> forced = forceChunks(level, bell);
-        try {
-            VillageLumbermillStructurePlacer placer = new VillageLumbermillStructurePlacer();
-            VillageRoadPathGenerator.PreparedVillageRoads roads = new VillageRoadPathGenerator()
-                    .prepare(level, List.of());
-            // Plains has its entrance jigsaw one layer above the template's ground,
-            // savanna also authors a layer below it, and taiga and desert have no
-            // entrance jigsaw. The connector must start on the ground for all four.
-            for (String biome : List.of("PLAINS", "SAVANNA", "TAIGA", "DESERT")) {
-                VillageLumbermillStructurePlacer.PlannedLumbermill plan = placer.plan(level, bell, biome,
-                        List.of(), roads, new ChunkLoadBudget(), box -> false);
-                helper.assertTrue(plan != null, biome + " lumbermill search found no site on flat ground");
-                BlockPos path = plan.pathStart();
-                int ground = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                        path.getX(), path.getZ()) - 1;
-                helper.assertTrue(path.getY() == ground,
-                        biome + " lumbermill path starts at " + path.getY() + ", not on the ground " + ground);
-                helper.assertTrue(plan.groundY() == ground,
-                        biome + " lumbermill ground " + plan.groundY() + " is not the terrain " + ground);
-                int expectedOrigin = "SAVANNA".equals(biome) ? ground - 1 : ground;
-                helper.assertTrue(plan.origin().getY() == expectedOrigin,
-                        biome + " lumbermill template is at " + plan.origin().getY() + ", expected " + expectedOrigin);
+        // Other fixtures leave raised platforms in the shared test world, so
+        // the site search reads flat ground that exists only for this test.
+        int ground = bell.getY();
+        VillageTerrain flat = flatTerrain(ground);
+        VillageLumbermillStructurePlacer placer = new VillageLumbermillStructurePlacer();
+        VillageRoadPathGenerator.PreparedVillageRoads roads = new VillageRoadPathGenerator()
+                .prepare(level, List.of());
+        // Plains has its entrance jigsaw one layer above the template's ground,
+        // savanna also authors a layer below it, and taiga and desert have no
+        // entrance jigsaw. The connector must start on the ground for all four.
+        for (String biome : List.of("PLAINS", "SAVANNA", "TAIGA", "DESERT")) {
+            VillageLumbermillStructurePlacer.SitePlanning planning = placer.startPlanning(level, flat, bell,
+                    biome, List.of(), roads, box -> false);
+            helper.assertTrue(planning != null, biome + " lumbermill template is missing");
+            while (!planning.step()) {
+                // The pipeline spreads these batches over ticks.
             }
-            helper.succeed();
-        } finally {
-            releaseChunks(level, forced);
+            VillageLumbermillStructurePlacer.PlannedLumbermill plan = planning.result();
+            helper.assertTrue(plan != null, biome + " lumbermill search found no site on flat ground");
+            helper.assertTrue(plan.pathStart().getY() == ground,
+                    biome + " lumbermill path starts at " + plan.pathStart().getY() + ", not on the ground " + ground);
+            helper.assertTrue(plan.groundY() == ground,
+                    biome + " lumbermill ground " + plan.groundY() + " is not the terrain " + ground);
+            int expectedOrigin = "SAVANNA".equals(biome) ? ground - 1 : ground;
+            helper.assertTrue(plan.origin().getY() == expectedOrigin,
+                    biome + " lumbermill template is at " + plan.origin().getY() + ", expected " + expectedOrigin);
         }
+        helper.succeed();
+    }
+
+    /** Endless dry grass whose top block is at {@code groundY}. */
+    private static VillageTerrain flatTerrain(int groundY) {
+        return new VillageTerrain() {
+            @Override
+            public boolean hasChunk(int chunkX, int chunkZ) {
+                return true;
+            }
+
+            @Override
+            public int getHeight(Heightmap.Types type, int x, int z) {
+                return groundY + 1;
+            }
+
+            @Override
+            public BlockState getBlockState(BlockPos pos) {
+                return pos.getY() <= groundY ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.AIR.defaultBlockState();
+            }
+
+            @Override
+            public boolean hasCollision(BlockPos pos) {
+                return pos.getY() <= groundY;
+            }
+
+            @Override
+            public int minBuildHeight() {
+                return groundY - 64;
+            }
+        };
     }
 
     @GameTest(template = "empty_3x3x3", batch = "ecap_worker_equivalence")

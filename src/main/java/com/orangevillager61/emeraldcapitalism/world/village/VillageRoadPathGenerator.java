@@ -37,13 +37,13 @@ import java.util.Set;
 public final class VillageRoadPathGenerator {
 
     private static final ConnectionProfile BANK_PROFILE =
-            new ConnectionProfile("Bank", 4, 4, 128, 160);
+            new ConnectionProfile("Bank", 4, 4, false, 128, 160);
     private static final ConnectionProfile FARM_PROFILE =
-            new ConnectionProfile("Farm", 3, 0, 96, 144);
+            new ConnectionProfile("Farm", 3, 0, false, 96, 144);
     private static final ConnectionProfile LIBRARY_PROFILE =
-            new ConnectionProfile("Library", 3, 3, 96, 144);
+            new ConnectionProfile("Library", 3, 3, false, 96, 144);
     private static final ConnectionProfile LUMBERMILL_PROFILE =
-            new ConnectionProfile("Lumbermill", 3, 0, 96, 144);
+            new ConnectionProfile("Lumbermill", 3, 1, true, 96, 144);
     private static final int MAX_VISITED_NODES = 20_000;
     private static final int SEARCH_MARGIN = 12;
     private static final int MAX_TARGET_ATTEMPTS = 24;
@@ -489,7 +489,7 @@ public final class VillageRoadPathGenerator {
             VillagePathBlocks pathBlocks = VillagePathBlocks.matchingStreet(
                     streetTarget.surfaceBlock(), biomeType);
             PlacementPlan placementPlan = createPlacementPlan(
-                    terrain, completeRoute, search.features(), profile.fixedEntranceRows(),
+                    terrain, completeRoute, search.features(), profile,
                     chosen.entrance().direction(), roads, surfaceCache, profile.pathWidth(), pathBlocks,
                     placementRejection);
             if (placementPlan == null) {
@@ -1333,7 +1333,7 @@ public final class VillageRoadPathGenerator {
     @Nullable
     private PlacementPlan createPlacementPlan(VillageTerrain terrain, List<RouteCell> route,
                                               List<RouteFeature> features,
-                                              int fixedEntranceRows,
+                                              ConnectionProfile profile,
                                               Direction entranceDirection,
                                               PreparedVillageRoads roads,
                                               SurfaceCache surfaceCache,
@@ -1345,6 +1345,9 @@ public final class VillageRoadPathGenerator {
             return null;
         }
 
+        int fixedEntranceRows = profile.fixedEntranceRows();
+        // Natural heights under the entrance rows; the search's cache holds door height there.
+        SurfaceCache naturalSurface = new SurfaceCache(terrain);
         List<BlockPos> centers = route.stream().map(RouteCell::pos).toList();
         Map<BlockPos, PlannedPathCell> cells = new LinkedHashMap<>();
         Map<Long, PlannedColumn> columns = new HashMap<>();
@@ -1399,6 +1402,18 @@ public final class VillageRoadPathGenerator {
                     }
                     rejection.set("UNUSABLE_SURFACE", x, z);
                     return null;
+                }
+
+                if (fixedEntranceRow && profile.gradeEntranceRows()) {
+                    SurfaceSample natural = naturalSurface.get(x, z);
+                    if (natural != null && natural.pos().getY() != center.getY()) {
+                        // No building placer levels this row, so cut or fill it to the door.
+                        BlockPos graded = new BlockPos(x, center.getY(), z);
+                        cells.put(graded, new PlannedPathCell(graded, natural.snowPos(), CellKind.GRADED,
+                                natural.pos().getY()));
+                        columns.put(columnKey(x, z), new PlannedColumn(center.getY(), direction));
+                        continue;
+                    }
                 }
 
                 // Preserve actual street blocks after the entrance prefix. A
@@ -2126,8 +2141,12 @@ public final class VillageRoadPathGenerator {
         }
     }
 
+    /**
+     * @param fixedEntranceRows rows paved at door height whatever the terrain
+     * @param gradeEntranceRows whether the connector itself cuts or fills those rows
+     */
     private record ConnectionProfile(String connectionType, int pathWidth,
-                                     int fixedEntranceRows, int maxTargetDistance,
-                                     int maxRouteSteps) {
+                                     int fixedEntranceRows, boolean gradeEntranceRows,
+                                     int maxTargetDistance, int maxRouteSteps) {
     }
 }
