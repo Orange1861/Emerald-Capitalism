@@ -32,6 +32,38 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class VillageRegistryDataCodecTest {
 
     @Test
+    void saplingSpotsSurviveASaveOnTheirVillage() {
+        VillageRecord village = new VillageRecord(UUID.randomUUID(), new BlockPos(0, 64, 0),
+                new net.minecraft.world.phys.AABB(-8, 60, -8, 8, 70, 8));
+        BlockPos spot = new BlockPos(40, 64, 3);
+        village.getSaplingSpots().put(spot, net.minecraft.world.level.block.Blocks.OAK_SAPLING);
+
+        var encoded = VillageRecord.CODEC.encodeStart(net.minecraft.nbt.NbtOps.INSTANCE, village).getOrThrow();
+        VillageRecord decoded = VillageRecord.CODEC.parse(net.minecraft.nbt.NbtOps.INSTANCE, encoded)
+                .getOrThrow();
+
+        org.junit.jupiter.api.Assertions.assertEquals(village.getSaplingSpots().view(),
+                decoded.getSaplingSpots().view());
+    }
+
+    @Test
+    void anOversizedSaplingSpotListIsRejected() {
+        var list = new net.minecraft.nbt.ListTag();
+        for (int index = 0; index <= com.orangevillager61.emeraldcapitalism.world.forestry.SaplingSpots.MAX_SPOTS;
+             index++) {
+            var spot = new net.minecraft.nbt.CompoundTag();
+            spot.put("position", BlockPos.CODEC.encodeStart(net.minecraft.nbt.NbtOps.INSTANCE,
+                    new BlockPos(index, 64, 0)).getOrThrow());
+            spot.putString("sapling", "minecraft:oak_sapling");
+            list.add(spot);
+        }
+
+        org.junit.jupiter.api.Assertions.assertTrue(
+                com.orangevillager61.emeraldcapitalism.world.forestry.SaplingSpots.CODEC
+                        .parse(net.minecraft.nbt.NbtOps.INSTANCE, list).error().isPresent());
+    }
+
+    @Test
     void persistsDriftRulesInAscendingRuleOrder() {
         VillageRecord original = new VillageRecord(
                 UUID.randomUUID(), new BlockPos(0, 64, 0), new AABB(-1, 63, -1, 1, 65, 1));

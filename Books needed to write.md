@@ -5,3 +5,4 @@
 - Mayor repairs doors
 - Dirt path stairs and slabs?
 - Villager current task display
+- Villages own their trees: planted saplings, lumbermill tree farms, and no felling in other villages
