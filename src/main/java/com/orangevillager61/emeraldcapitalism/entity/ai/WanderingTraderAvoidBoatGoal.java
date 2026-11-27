@@ -1,6 +1,8 @@
 package com.orangevillager61.emeraldcapitalism.entity.ai;
 
 import com.orangevillager61.emeraldcapitalism.Config;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.npc.WanderingTrader;
@@ -10,7 +12,7 @@ import net.minecraft.world.phys.AABB;
 import java.util.EnumSet;
 
 /** Goal-only boat avoidance for wandering traders. It does not touch trade offers. */
-public final class WanderingTraderAvoidBoatGoal extends Goal {
+public final class WanderingTraderAvoidBoatGoal extends Goal implements VillagerTaskSource {
 
     private static final double DETECTION_RANGE = 8.0D;
     private static final double SAFE_DISTANCE = 4.5D;
@@ -24,6 +26,11 @@ public final class WanderingTraderAvoidBoatGoal extends Goal {
     public WanderingTraderAvoidBoatGoal(WanderingTrader trader) {
         this.trader = trader;
         setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK));
+    }
+
+    @Override
+    public VillagerTask currentTask(AbstractVillager worker) {
+        return VillagerTask.AVOIDING_BOAT;
     }
 
     @Override

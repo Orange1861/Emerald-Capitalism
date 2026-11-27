@@ -5,6 +5,8 @@ import com.orangevillager61.emeraldcapitalism.block.entity.EmeraldOreProcessorBl
 import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
 import com.orangevillager61.emeraldcapitalism.util.BankEmployeeLookup;
 import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.ai.goal.Goal;
@@ -18,7 +20,7 @@ import java.util.EnumSet;
  * Supplies a village's Emerald Processor from its registered Bank.
  * All chest access is delegated to the Bank so smiths never perform world-volume scans.
  */
-public final class EmeraldSmithProcessorGoal extends Goal {
+public final class EmeraldSmithProcessorGoal extends Goal implements VillagerTaskSource {
 
     private static final float SPEED = 0.5F;
     private static final double ARRIVAL_DIST_SQ = 4.0;
@@ -41,6 +43,11 @@ public final class EmeraldSmithProcessorGoal extends Goal {
     public EmeraldSmithProcessorGoal(Villager villager) {
         this.villager = villager;
         setFlags(EnumSet.of(Flag.MOVE));
+    }
+
+    @Override
+    public VillagerTask currentTask(AbstractVillager worker) {
+        return VillagerTask.TENDING_ORE_PROCESSOR;
     }
 
     @Override

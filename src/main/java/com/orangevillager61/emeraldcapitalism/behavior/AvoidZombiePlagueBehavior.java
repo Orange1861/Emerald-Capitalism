@@ -1,13 +1,17 @@
 package com.orangevillager61.emeraldcapitalism.behavior;
 
+import com.orangevillager61.emeraldcapitalism.entity.ai.ActiveVillagerTasks;
 import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerNavigationTargets;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestHandle;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestManager;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestSpec;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestSubmission;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestTerminationReason;
+import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerTaskSource;
 import com.orangevillager61.emeraldcapitalism.event.ZombieVirusEvents;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPEffects;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.ai.behavior.Behavior;
@@ -22,7 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Makes healthy and turning-phase villagers flee nearby rotting-phase villagers. */
-public final class AvoidZombiePlagueBehavior extends Behavior<Villager> {
+public final class AvoidZombiePlagueBehavior extends Behavior<Villager> implements VillagerTaskSource {
 
     private static final double DETECTION_RANGE = 8.0D;
     private static final double MIN_SAFE_DISTANCE = 6.0D;
@@ -58,6 +62,11 @@ public final class AvoidZombiePlagueBehavior extends Behavior<Villager> {
     }
 
     @Override
+    public VillagerTask currentTask(AbstractVillager worker) {
+        return VillagerTask.FLEEING_PLAGUE;
+    }
+
+    @Override
     protected boolean checkExtraStartConditions(ServerLevel level, Villager villager) {
         if (ZombieVirusEvents.isPhaseTwo(villager.getEffect(ECAPEffects.ZOMBIE_VIRUS))) {
             return false;
@@ -68,6 +77,7 @@ public final class AvoidZombiePlagueBehavior extends Behavior<Villager> {
 
     @Override
     protected void start(ServerLevel level, Villager villager, long gameTime) {
+        ActiveVillagerTasks.begin(villager, this);
         escapeTarget = null;
         nextEscapeSearchTick = gameTime;
         updatePathAwayFromThreat(villager, gameTime);
@@ -80,6 +90,7 @@ public final class AvoidZombiePlagueBehavior extends Behavior<Villager> {
 
     @Override
     protected void stop(ServerLevel level, Villager villager, long gameTime) {
+        ActiveVillagerTasks.end(villager, this);
         MovementRequestTerminationReason reason = escapeTarget != null
                 && villager.blockPosition().distSqr(escapeTarget) <= 4.0D
                 ? MovementRequestTerminationReason.ARRIVED

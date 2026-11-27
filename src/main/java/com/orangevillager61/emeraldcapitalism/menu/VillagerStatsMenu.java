@@ -2,9 +2,11 @@ package com.orangevillager61.emeraldcapitalism.menu;
 
 import com.orangevillager61.emeraldcapitalism.attachments.EmeraldCapitalismAttachments;
 import com.orangevillager61.emeraldcapitalism.attachments.VillagerStatsAttachment;
+import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerTaskReader;
 import com.orangevillager61.emeraldcapitalism.event.ZombieVirusEvents;
 import com.orangevillager61.emeraldcapitalism.network.ProtocolStringLimits;
 import com.orangevillager61.emeraldcapitalism.util.BankEmployeeLookup;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
 import com.orangevillager61.emeraldcapitalism.world.bank.BankAccountData;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
@@ -70,7 +72,8 @@ public class VillagerStatsMenu extends AbstractContainerMenu {
     public static final int DATA_BREEDING_COOLDOWN = 6;
     public static final int DATA_ILLNESS_PHASE = 7;
     public static final int DATA_ILLNESS_REMAINING_TICKS = 8;
-    public static final int DATA_COUNT = 9; // Total number of data slots
+    public static final int DATA_CURRENT_TASK = 9;
+    public static final int DATA_COUNT = 10; // Total number of data slots
 
     // Constructor for server-side
     public VillagerStatsMenu(int containerId, Inventory playerInventory, AbstractVillager villager) {
@@ -104,6 +107,7 @@ public class VillagerStatsMenu extends AbstractContainerMenu {
                     case DATA_BREEDING_COOLDOWN -> Math.max(0, villager.getAge());
                     case DATA_ILLNESS_PHASE -> ZombieVirusEvents.getPhase(villager);
                     case DATA_ILLNESS_REMAINING_TICKS -> ZombieVirusEvents.getPhaseOneRemainingTicks(villager);
+                    case DATA_CURRENT_TASK -> VillagerTaskReader.read(villager).networkId();
                     default -> 0;
                 };
             }
@@ -327,6 +331,11 @@ public class VillagerStatsMenu extends AbstractContainerMenu {
 
     public int getPlayerReputation() {
         return statsData.get(DATA_PLAYER_REPUTATION);
+    }
+
+    /** The villager's server-authoritative current task, kept up to date while the menu is open. */
+    public VillagerTask getCurrentTask() {
+        return VillagerTask.byNetworkId(statsData.get(DATA_CURRENT_TASK));
     }
 
     public int getIllnessPhase() {

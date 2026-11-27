@@ -11,6 +11,8 @@ import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
 import com.orangevillager61.emeraldcapitalism.util.BankEmployeeLookup;
 import com.orangevillager61.emeraldcapitalism.util.SpawnReasonCompat;
 import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -35,7 +37,7 @@ import java.util.List;
  * Construction is performed at the Bank's marker while the Emeraldsmith stays
  * at the processor, because the marker itself may not be reachable by a villager.
  */
-public final class EmeraldSmithGolemConstructionGoal extends Goal {
+public final class EmeraldSmithGolemConstructionGoal extends Goal implements VillagerTaskSource {
 
     private static final float SPEED = 0.5F;
     private static final double ARRIVAL_DIST_SQ = 4.0D;
@@ -74,6 +76,15 @@ public final class EmeraldSmithGolemConstructionGoal extends Goal {
     public EmeraldSmithGolemConstructionGoal(Villager villager) {
         this.villager = villager;
         setFlags(EnumSet.of(Flag.MOVE));
+    }
+
+    @Override
+    public VillagerTask currentTask(AbstractVillager worker) {
+        return switch (constructionType) {
+            case GOLEM -> VillagerTask.BUILDING_GOLEM;
+            case SKRIMISHER -> VillagerTask.BUILDING_SKIRMISHER;
+            case NONE -> null;
+        };
     }
 
     @Override

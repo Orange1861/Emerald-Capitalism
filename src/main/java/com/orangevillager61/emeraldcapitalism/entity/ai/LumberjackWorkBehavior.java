@@ -14,12 +14,14 @@ import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
 import com.orangevillager61.emeraldcapitalism.util.BankEmployeeLookup;
 import com.orangevillager61.emeraldcapitalism.util.PerformanceTimingCounters;
 import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
 import com.orangevillager61.emeraldcapitalism.world.forestry.CharcoalProductionPolicy;
 import com.orangevillager61.emeraldcapitalism.world.forestry.FurnaceClaim;
 import com.orangevillager61.emeraldcapitalism.world.forestry.FurnacePool;
 import com.orangevillager61.emeraldcapitalism.world.forestry.TreeSearchPlan;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.server.level.ServerLevel;
@@ -72,7 +74,7 @@ import java.util.Set;
  * and returns at a stage boundary (after a tree) to collect. Interruptions never release the
  * claim; the village takes it over when the lumberjack dies, unloads, or changes profession.
  */
-public final class LumberjackWorkBehavior extends Behavior<Villager> {
+public final class LumberjackWorkBehavior extends Behavior<Villager> implements VillagerTaskSource {
 
     /** Ahead of vanilla's WORK-package movers, which the lumberjack composition removes. */
     public static final int PRIORITY = 1;
@@ -162,12 +164,34 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
     private int searchRange = LumberjackTreeScanner.INITIAL_SEARCH_RANGE;
     private final VillagerNavigationWatchdog navigationWatchdog = new VillagerNavigationWatchdog();
     private boolean returningToJobSite;
+    private boolean waitingForInventorySpace;
     private Trip trip = Trip.NONE;
     private Outcome outcome = Outcome.RUNNING;
     private long lastWaitingForFurnaceTick = Long.MIN_VALUE;
 
     public LumberjackWorkBehavior() {
         super(Map.of(MemoryModuleType.WALK_TARGET, MemoryStatus.VALUE_ABSENT), RUN_TICKS, RUN_TICKS);
+    }
+
+    @Override
+    public VillagerTask currentTask(AbstractVillager worker) {
+        if (!(worker instanceof Villager villager)) {
+            return null;
+        }
+        if (returningToJobSite) {
+            return VillagerTask.RETURNING_TO_WORK;
+        }
+        if (trip != Trip.NONE) {
+            return trip == Trip.LOAD ? VillagerTask.LOADING_FURNACE : VillagerTask.COLLECTING_CHARCOAL;
+        }
+        BlockPos target = tree == null ? null : currentTarget();
+        if (target == null) {
+            return null;
+        }
+        if (!isWithinWorkReach(villager, target)) {
+            return VillagerTask.WALKING_TO_TREE;
+        }
+        return waitingForInventorySpace ? VillagerTask.INVENTORY_FULL : VillagerTask.CHOPPING_TREE;
     }
 
     // ------------------------------------------------------------------ start
@@ -261,6 +285,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
     @Override
     protected void start(@Nonnull ServerLevel level, @Nonnull Villager villager, long gameTime) {
         debug(villager, gameTime, "START");
+        ActiveVillagerTasks.begin(villager, this);
         outcome = Outcome.RUNNING;
         navigationWatchdog.reset();
         navigationFailures = 0;
@@ -293,6 +318,8 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
     @Override
     protected void stop(@Nonnull ServerLevel level, @Nonnull Villager villager, long gameTime) {
         debug(villager, gameTime, "STOP");
+        ActiveVillagerTasks.end(villager, this);
+        waitingForInventorySpace = false;
         intent.release(villager);
         releaseWorkLook(villager);
         clearBreakingProgress(level, villager);
@@ -380,7 +407,8 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
 
         // A full inventory stops tree work: no log is broken when there is no room, so nothing
         // spills on the ground. The inventory-bank trip empties the inventory; check again soon.
-        if (!canAccept(villager, new ItemStack(state.getBlock().asItem()))) {
+        waitingForInventorySpace = !canAccept(villager, new ItemStack(state.getBlock().asItem()));
+        if (waitingForInventorySpace) {
             clearBreakingProgress(level, villager);
             if (gameTime >= nextInventoryRecheckTick) {
                 nextInventoryRecheckTick = gameTime + FULL_INVENTORY_RECHECK_TICKS;
