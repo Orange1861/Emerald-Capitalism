@@ -366,6 +366,52 @@ public final class VillageRoadFeatureGameTests {
         });
     }
 
+    @GameTest(template = "empty_20x3x20", batch = "ecap_road_features")
+    public static void groundRisingPastTheEntranceRowsGetsItsStairOnTheLastRow(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        List<int[]> forcedChunks = forceChunks(level, helper.absolutePos(BlockPos.ZERO));
+        int riseX = 5;
+        int streetY = HIGH_SURFACE_Y + 1;
+        try {
+            // A bank paves four entrance rows (x 1 to 4) at door height. The ground
+            // is one block higher from the next column on, so the stair for that
+            // rise stands on the last entrance row, level with the road behind it.
+            for (int x = -2; x <= 21; x++) {
+                for (int z = -2; z <= 21; z++) {
+                    int surfaceY = x < riseX ? HIGH_SURFACE_Y : streetY;
+                    for (int y = 0; y <= 8; y++) {
+                        BlockState state = y < surfaceY ? Blocks.STONE.defaultBlockState()
+                                : y > surfaceY ? Blocks.AIR.defaultBlockState()
+                                : x >= STREET_MIN_X && x <= STREET_MAX_X && z >= 0 && z <= 19
+                                ? Blocks.DIRT_PATH.defaultBlockState() : Blocks.GRASS_BLOCK.defaultBlockState();
+                        level.setBlock(helper.absolutePos(new BlockPos(x, y, z)), state, 2);
+                    }
+                }
+            }
+            VillageRoadPathGenerator generator = new VillageRoadPathGenerator();
+            VillageRoadPathGenerator.PreparedVillageRoads roads = generator.prepareStreetArea(level,
+                    BoundingBox.fromCorners(helper.absolutePos(new BlockPos(STREET_MIN_X, streetY, 0)),
+                            helper.absolutePos(new BlockPos(STREET_MAX_X, streetY, 19))));
+            VillageRoadPathGenerator.PlannedPath path = generator.planBankConnection(VillageTerrain.live(level),
+                    helper.absolutePos(new BlockPos(1, HIGH_SURFACE_Y, ROUTE_Z)),
+                    helper.absolutePos(new BlockPos(STREET_MIN_X, streetY, ROUTE_Z)),
+                    List.of(), "PLAINS", Direction.EAST, roads, null);
+            helper.assertTrue(path != null, "bank connector up a one-block rise was not planned");
+            generator.place(level, path);
+
+            for (int z = ROUTE_Z - 2; z <= ROUTE_Z + 1; z++) {
+                assertStair(helper, riseX - 1, streetY, z);
+                assertBlock(helper, riseX - 1, HIGH_SURFACE_Y, z, Blocks.DIRT, "dirt below the entrance stair");
+                assertBlock(helper, riseX - 2, streetY, z, Blocks.AIR, "air above the level entrance row");
+                assertBlock(helper, riseX, streetY, z, Blocks.DIRT_PATH, "road above the rise");
+                assertBlock(helper, riseX, streetY + 1, z, Blocks.AIR, "no step on top of the road");
+            }
+            helper.succeed();
+        } finally {
+            releaseChunks(level, forcedChunks);
+        }
+    }
+
     private static void buildTerrain(GameTestHelper helper, int cliffX, int channelMinX, int channelMaxX) {
         buildTerrain(helper, cliffX, channelMinX, channelMaxX, Blocks.GRASS_BLOCK.defaultBlockState(),
                 Blocks.DIRT_PATH.defaultBlockState());

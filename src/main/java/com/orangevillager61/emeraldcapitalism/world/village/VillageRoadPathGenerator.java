@@ -1423,7 +1423,7 @@ public final class VillageRoadPathGenerator {
                     BlockPos graded = new BlockPos(x, center.getY(), z);
                     cells.put(graded, new PlannedPathCell(graded, sample.snowPos(), CellKind.GRADED,
                             sample.pos().getY()));
-                    columns.put(columnKey(x, z), new PlannedColumn(center.getY(), direction, true));
+                    columns.put(columnKey(x, z), new PlannedColumn(center.getY(), direction));
                     continue;
                 }
                 PlannedColumn planned = columns.get(columnKey(x, z));
@@ -1434,7 +1434,7 @@ public final class VillageRoadPathGenerator {
                 if (cells.putIfAbsent(sample.pos(), new PlannedPathCell(sample.pos(), sample.snowPos(),
                         CellKind.PATH, sample.pos().getY())) == null) {
                     columns.putIfAbsent(columnKey(x, z), new PlannedColumn(sample.pos().getY(),
-                            direction, !fixedEntranceRow));
+                            direction));
                 }
             }
         }
@@ -1451,8 +1451,7 @@ public final class VillageRoadPathGenerator {
                     return null;
                 }
                 cells.put(cell.surfacePos(), cell);
-                columns.put(key, new PlannedColumn(cell.surfacePos().getY(), feature.direction(),
-                        cell.kind() == CellKind.GRADED));
+                columns.put(key, new PlannedColumn(cell.surfacePos().getY(), feature.direction()));
             }
             decorations.addAll(feature.decorations());
         }
@@ -1463,8 +1462,10 @@ public final class VillageRoadPathGenerator {
     /**
      * Softens each one-block rise along the path: a stair on the lower column
      * faces the higher neighbour, and a column lower than both neighbours
-     * along its row gets a bottom slab. Bridge decks and fixed entrance rows
-     * are never decorated. Street columns count as neighbours.
+     * along its row gets a bottom slab. Fixed entrance rows count too: where
+     * the road climbs away from a door, its first stair stands on the last
+     * entrance row. Bridge decks are never decorated. Street columns count as
+     * neighbours.
      */
     private void addStepDecorations(VillageTerrain terrain, java.util.Collection<PlannedPathCell> cells,
                                     Map<Long, PlannedColumn> columns, PreparedVillageRoads roads,
@@ -1476,7 +1477,7 @@ public final class VillageRoadPathGenerator {
             int x = cell.surfacePos().getX();
             int z = cell.surfacePos().getZ();
             PlannedColumn column = columns.get(columnKey(x, z));
-            if (column == null || !column.decoratable() || cell.kind() == CellKind.DECK
+            if (column == null || cell.kind() == CellKind.DECK
                     || column.y() != cell.surfacePos().getY()) {
                 continue;
             }
@@ -1932,7 +1933,7 @@ public final class VillageRoadPathGenerator {
         }
     }
 
-    private record PlannedColumn(int y, Direction direction, boolean decoratable) {
+    private record PlannedColumn(int y, Direction direction) {
     }
 
     private record PlannedDecoration(BlockPos pos, DecorationKind kind, Direction facing) {
