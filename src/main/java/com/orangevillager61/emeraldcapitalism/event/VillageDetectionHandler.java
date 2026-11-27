@@ -831,6 +831,7 @@ public class VillageDetectionHandler {
             return false;
         }
         data.addLumbermillFootprint(box);
+        data.recordLumbermillTrees(pending.level(), box);
         data.markLumbermillStructureGenerated(pending.structureKey());
         EmeraldCapitalism.LOGGER.info(
                 "[ECAP] Populated pool-generated lumbermill at {} with two villagers",

@@ -234,6 +234,54 @@ public final class LumberjackGameTests {
         });
     }
 
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_seed_batch", timeoutTicks = 4_000)
+    public static void theBatchAfterTheFirstCharcoalGetsEnoughFuel(GameTestHelper helper) {
+        prepareWork(helper);
+        Village village = village(helper);
+        BlockPos furnace = placeFurnace(helper, village, new BlockPos(13, 1, 3));
+        Villager lumberjack = lumberjack(helper, 15, 1, 3);
+        village.record().addMember(member(lumberjack, helper.getLevel()));
+        // Ten logs and no charcoal: one becomes planks, one the first charcoal, eight the next batch.
+        lumberjack.getInventory().addItem(new ItemStack(Items.OAK_LOG, 10));
+        lumberjack.getData(EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION).setCharcoalQuota(8.0D);
+
+        boolean[] toppedUp = {false};
+        helper.succeedWhen(() -> {
+            if (!toppedUp[0]) {
+                helper.assertValueEqual(count(lumberjack, Items.CHARCOAL), 1,
+                        "the first charcoal has not been collected");
+                lumberjack.getData(EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION).setCharcoalQuota(8.0D);
+                toppedUp[0] = true;
+            }
+            helper.assertValueEqual(count(lumberjack, Items.CHARCOAL), 8,
+                    "the full batch after the first charcoal has not been collected");
+            FurnaceBlockEntity entity = (FurnaceBlockEntity) helper.getLevel().getBlockEntity(furnace);
+            helper.assertTrue(entity != null && entity.getItem(0).isEmpty() && entity.getItem(2).isEmpty(),
+                    "the furnace was not left empty");
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_short_fuel", timeoutTicks = 2_000)
+    public static void leftoverPlanksWithoutCharcoalTakeOnlyTheLogsTheyCanSmelt(GameTestHelper helper) {
+        prepareWork(helper);
+        Village village = village(helper);
+        BlockPos furnace = placeFurnace(helper, village, new BlockPos(13, 1, 3));
+        FurnaceBlockEntity entity = (FurnaceBlockEntity) helper.getLevel().getBlockEntity(furnace);
+        entity.setItem(1, new ItemStack(Items.OAK_PLANKS, 2));
+        Villager lumberjack = lumberjack(helper, 15, 1, 3);
+        village.record().addMember(member(lumberjack, helper.getLevel()));
+        lumberjack.getInventory().addItem(new ItemStack(Items.OAK_LOG, 9));
+        lumberjack.getData(EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION).setCharcoalQuota(8.0D);
+
+        helper.succeedWhen(() -> {
+            helper.assertValueEqual(count(lumberjack, Items.CHARCOAL), 3,
+                    "two planks' worth of charcoal has not been collected");
+            helper.assertValueEqual(count(lumberjack, Items.OAK_LOG), 6,
+                    "more logs left the inventory than the fuel could smelt");
+            helper.assertTrue(entity.getItem(0).isEmpty(), "logs were stranded in the furnace");
+        });
+    }
+
     @GameTest(template = "empty_20x3x20", batch = PRODUCTION_BATCH, timeoutTicks = 1_500)
     public static void aFurnaceHoldingSomeoneElsesItemsIsNeverLoadedOrEmptied(GameTestHelper helper) {
         prepareWork(helper);
@@ -505,6 +553,105 @@ public final class LumberjackGameTests {
             helper.assertTrue(lumberjack.getData(EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION)
                             .getPendingCharcoalFurnace().isEmpty(),
                     "the saved marker was not cleared after the claim finished");
+        });
+    }
+
+    // ------------------------------------------------------------------ village claims
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_mill_spot", timeoutTicks = 1_800)
+    public static void aTreeOnALumbermillSpotIsCutBesideTheSawmillAndTheBuildingStays(GameTestHelper helper) {
+        prepareWork(helper);
+        ServerLevel level = helper.getLevel();
+        VillageRegistryData registry = VillageRegistryData.get(level);
+        BlockPos spot = new BlockPos(15, 1, 8);
+        BlockPos wall = spot.east();
+        helper.setBlock(spot, Blocks.OAK_SAPLING.defaultBlockState());
+        helper.setBlock(wall, Blocks.OAK_LOG.defaultBlockState());
+        helper.setBlock(wall.above(), Blocks.OAK_LOG.defaultBlockState());
+        BlockPos min = helper.absolutePos(spot);
+        BlockPos max = helper.absolutePos(wall.above());
+        registry.recordLumbermillTrees(level, BoundingBox.fromCorners(min, max));
+        buildTree(helper, spot, 3);
+        Villager lumberjack = lumberjack(helper, 15, 1, 3);
+        lumberjack.getInventory().addItem(new ItemStack(Items.OAK_SAPLING));
+
+        helper.succeedWhen(() -> {
+            helper.assertTrue(level.getBlockState(min).is(Blocks.OAK_SAPLING),
+                    "the tree on the lumbermill's spot was not felled and replanted");
+            helper.assertTrue(level.getBlockState(helper.absolutePos(wall)).is(Blocks.OAK_LOG)
+                            && level.getBlockState(max).is(Blocks.OAK_LOG),
+                    "the lumberjack cut a log of the building");
+            helper.assertTrue(registry.isSaplingSpot(min), "the replanted spot was not recorded");
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_village_spot", timeoutTicks = 1_800)
+    public static void anyMemberHarvestsAndReplantsAVillageSapling(GameTestHelper helper) {
+        prepareWork(helper);
+        ServerLevel level = helper.getLevel();
+        VillageRegistryData registry = VillageRegistryData.get(level);
+        Village village = village(helper);
+        BlockPos spot = new BlockPos(15, 1, 8);
+        BlockPos base = helper.absolutePos(spot);
+        // Recorded for the village by nobody now alive: the village owns it.
+        registry.recordPlantedSapling(village.record(), base, Blocks.OAK_SAPLING);
+        buildTree(helper, spot, 3);
+        Villager lumberjack = lumberjack(helper, 15, 1, 3);
+        village.record().addMember(member(lumberjack, level));
+        lumberjack.getInventory().addItem(new ItemStack(Items.OAK_SAPLING));
+
+        helper.succeedWhen(() -> {
+            helper.assertTrue(level.getBlockState(base).is(Blocks.OAK_SAPLING),
+                    "a member did not harvest the village's grown sapling");
+            helper.assertTrue(village.record().getSaplingSpots().contains(base),
+                    "the replanted sapling is not recorded on the village");
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_foreign_tree", timeoutTicks = 700)
+    public static void aTreeInsideAnotherVillageIsLeftAlone(GameTestHelper helper) {
+        prepareWork(helper);
+        ServerLevel level = helper.getLevel();
+        VillageRegistryData registry = VillageRegistryData.get(level);
+        VillageRecord home = registry.getOrCreateVillage(UUID.randomUUID(),
+                helper.absolutePos(new BlockPos(2, 1, 2)), box(helper, 0, 9));
+        registry.getOrCreateVillage(UUID.randomUUID(), helper.absolutePos(SAWMILL), box(helper, 10, 19));
+        buildTree(helper, TREE_BASE, 3);
+        Villager lumberjack = lumberjack(helper, 15, 1, 3);
+        // The sawmill stands in the home village, far enough from the tree not to protect it.
+        BlockPos homeSawmill = new BlockPos(5, 1, 1);
+        helper.setBlock(homeSawmill, ECAPBlocks.SAWMILL.get().defaultBlockState());
+        lumberjack.getBrain().setMemory(MemoryModuleType.JOB_SITE,
+                GlobalPos.of(level.dimension(), helper.absolutePos(homeSawmill)));
+        home.addMember(member(lumberjack, level));
+        standsUntouched(helper, List.of(TREE_BASE, TREE_BASE.above(), TREE_BASE.above(2)), Blocks.OAK_LOG,
+                "a tree inside another village");
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_outside_quota", timeoutTicks = 1_800)
+    public static void logsCutOutsideTheVillageStillCountTowardsCharcoal(GameTestHelper helper) {
+        prepareWork(helper);
+        ServerLevel level = helper.getLevel();
+        VillageRegistryData registry = VillageRegistryData.get(level);
+        VillageRecord home = registry.getOrCreateVillage(UUID.randomUUID(),
+                helper.absolutePos(SAWMILL), box(helper, 10, 19));
+        footprint(helper, registry, 10, 19);
+        BlockPos furnace = placeFurnace(helper, new Village(home), new BlockPos(13, 1, 3));
+        helper.assertTrue(home.getFurnacePool(level.getGameTime()).containsFurnace(furnace.asLong()),
+                "the village did not accept its furnace");
+        // Beyond the job site's protected area as well as the village bounds.
+        BlockPos tree = new BlockPos(3, 1, 18);
+        buildTree(helper, tree, 6);
+        Villager lumberjack = lumberjack(helper, 15, 1, 3);
+        home.addMember(member(lumberjack, level));
+        lumberjack.getInventory().addItem(new ItemStack(Items.OAK_SAPLING));
+
+        helper.succeedWhen(() -> {
+            helper.assertTrue(level.getBlockState(helper.absolutePos(tree)).is(Blocks.OAK_SAPLING),
+                    "the tree outside the village was not felled");
+            helper.assertTrue(lumberjack.getData(EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION)
+                            .getCharcoalQuota() > 0.0D,
+                    "logs cut outside the village were not counted towards charcoal");
         });
     }
 

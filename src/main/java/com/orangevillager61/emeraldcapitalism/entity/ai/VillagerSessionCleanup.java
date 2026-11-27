@@ -11,7 +11,6 @@ import com.orangevillager61.emeraldcapitalism.event.VillagerSpawnEvents;
 import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryManager;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.npc.Villager;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -39,7 +38,7 @@ public final class VillagerSessionCleanup {
     public static void onEntityLeaveLevel(EntityLeaveLevelEvent event) {
         if (event.getEntity() instanceof Villager villager
                 && event.getLevel() instanceof ServerLevel level) {
-            releaseEntity(level, villager, villager.getRemovalReason());
+            releaseEntity(level, villager);
         }
     }
 
@@ -50,7 +49,6 @@ public final class VillagerSessionCleanup {
                 && villager.level() instanceof ServerLevel level) {
             releaseWork(level, villager.getUUID());
             releaseBreedingAndBegging(level, villager);
-            LumberjackSaplingCache.clearOwner(level, villager.getUUID());
         }
     }
 
@@ -63,7 +61,6 @@ public final class VillagerSessionCleanup {
             return;
         }
         releaseWork(level, villager.getUUID());
-        LumberjackSaplingCache.clearOwner(level, villager.getUUID());
         MovementRequestHandle handle = MovementRequestManager.activeHandle(villager);
         if (handle != null) {
             MovementRequestManager.cancel(villager, handle, MovementRequestTerminationReason.ABANDONED);
@@ -75,8 +72,7 @@ public final class VillagerSessionCleanup {
         if (event.getLevel() instanceof ServerLevel level) {
             VillageRegistryEvents.releaseLevelState(level);
             VillagerBreedingSessions.clearLevel(level);
-            LumberjackSaplingCache.clear(level);
-            LumberjackTreeReservations.clear(level);
+            LumberjackTreeClaims.clear(level);
             VillagerLadderClaims.releaseDimension(level.dimension());
         }
     }
@@ -85,8 +81,7 @@ public final class VillagerSessionCleanup {
     public static void releaseAll(@Nullable MovementRequestTerminationReason reason) {
         VillageRegistryEvents.clearManagers();
         VillagerBreedingSessions.clearAll();
-        LumberjackTreeReservations.clearAll();
-        LumberjackSaplingCache.clearAll();
+        LumberjackTreeClaims.clearAll();
         VillagerLadderClaims.clear();
         MovementRequestManager.clearAll(reason);
         // Manager shutdown accounts for active requests once. Lifecycle hooks
@@ -97,18 +92,13 @@ public final class VillagerSessionCleanup {
         VillagerSpawnEvents.clearParentAssignmentRetries();
     }
 
-    private static void releaseEntity(ServerLevel level, Villager villager,
-                                      @Nullable Entity.RemovalReason reason) {
+    private static void releaseEntity(ServerLevel level, Villager villager) {
         releaseWork(level, villager.getUUID());
         releaseBreedingAndBegging(level, villager);
         VillagerLadderClaims.releaseAll(villager);
         VillagerBehaviorRegistry.release(villager);
         MovementRequestManager.release(villager);
         VillagerSpawnEvents.releaseParentAssignmentRetries(villager.getUUID());
-        // An unloaded lumberjack still owns its saplings when its chunk returns.
-        if (reason == null || !reason.shouldSave()) {
-            LumberjackSaplingCache.clearOwner(level, villager.getUUID());
-        }
     }
 
     private static void releaseWork(ServerLevel level, UUID villagerId) {
@@ -116,7 +106,7 @@ public final class VillagerSessionCleanup {
         if (manager != null) {
             manager.releaseVillagerWork(villagerId);
         }
-        LumberjackTreeReservations.releaseOwner(level, villagerId);
+        LumberjackTreeClaims.releaseOwner(level, villagerId);
         BankBlockEntity.releaseGolemConstructionOwner(level, villagerId);
     }
 

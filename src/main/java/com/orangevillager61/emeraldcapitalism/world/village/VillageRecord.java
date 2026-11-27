@@ -8,6 +8,7 @@ import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.Encoder;
 import com.mojang.serialization.MapLike;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import com.orangevillager61.emeraldcapitalism.world.forestry.SaplingSpots;
 import com.orangevillager61.emeraldcapitalism.Config;
 import com.orangevillager61.emeraldcapitalism.EmeraldCapitalism;
 import com.orangevillager61.emeraldcapitalism.block.BankBlock;
@@ -355,7 +356,10 @@ public class VillageRecord {
                                 .flatMap(withVillageType -> VillageColor.CODEC.encodeStart(
                                                 ops, input.villageColor)
                                         .flatMap(encodedVillageColor -> ops.mergeToMap(withVillageType,
-                                                ops.createString("village_color"), encodedVillageColor)));
+                                                ops.createString("village_color"), encodedVillageColor)))
+                                .flatMap(withColor -> SaplingSpots.CODEC.encodeStart(ops, input.saplingSpots)
+                                        .flatMap(encodedSpots -> ops.mergeToMap(withColor,
+                                                ops.createString("sapling_spots"), encodedSpots)));
                     });
                 }
             },
@@ -365,6 +369,10 @@ public class VillageRecord {
                     return BASE_CODEC.decode(ops, input).flatMap(decoded ->
                             ops.getMap(input).flatMap(map -> {
                                 T encodedDoors = map.get(ops.createString("door_registry"));
+                                T encodedSpots = map.get(ops.createString("sapling_spots"));
+                                DataResult<SaplingSpots> saplingSpotsResult = encodedSpots == null
+                                        ? DataResult.success(new SaplingSpots())
+                                        : SaplingSpots.CODEC.parse(ops, encodedSpots);
                                 T encodedRepairQueue = map.get(ops.createString("repair_queue"));
                                 DataResult<List<BlockPos>> repairQueueResult = encodedRepairQueue == null
                                         ? DataResult.success(List.of())
@@ -447,11 +455,13 @@ public class VillageRecord {
                                                     return decoded;
                                                 })))))))))))).flatMap(decodedWithDoors ->
                                         villageTypeResult.flatMap(villageType ->
-                                                villageColorResult.map(villageColor -> {
+                                                villageColorResult.flatMap(villageColor ->
+                                                saplingSpotsResult.map(saplingSpots -> {
                                                     decodedWithDoors.getFirst().villageType = villageType;
                                                     decodedWithDoors.getFirst().villageColor = villageColor;
+                                                    decodedWithDoors.getFirst().saplingSpots.addAll(saplingSpots);
                                                     return decodedWithDoors;
-                                                })));
+                                                }))));
                             }));
                 }
             }
@@ -576,6 +586,8 @@ public class VillageRecord {
     private final Set<UUID> farmerRoster = new HashSet<>();
     /** Transient claims on shared village work targets; rebuilt from durable progress after a reload. */
     private final ClaimLedger claimLedger = new ClaimLedger();
+    /** Trees this village planted. Saved: a planted tree is real progress. */
+    private final SaplingSpots saplingSpots = new SaplingSpots();
     /** Transient lumbermill furnace pool, created on first use so its reload grace starts then. */
     @Nullable
     private FurnacePool furnacePool;
@@ -1948,6 +1960,10 @@ public class VillageRecord {
 
     public int getPendingCropWorkCount() {
         return matureCropWorkQueue.size();
+    }
+
+    public SaplingSpots getSaplingSpots() {
+        return saplingSpots;
     }
 
     public ClaimLedger getClaimLedger() {

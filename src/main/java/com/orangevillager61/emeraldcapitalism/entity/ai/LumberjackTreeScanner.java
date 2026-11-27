@@ -2,6 +2,7 @@ package com.orangevillager61.emeraldcapitalism.entity.ai;
 
 import com.orangevillager61.emeraldcapitalism.util.LoadedChunkComposition;
 import com.orangevillager61.emeraldcapitalism.world.forestry.TreeSearchPlan;
+import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
@@ -51,6 +52,7 @@ final class LumberjackTreeScanner {
     private static final int MIN_LEAVES = 4;
     private static final int MAX_LOGS = 96;
     private static final int MAX_LEAVES = 160;
+    private static final int SPOT_TREE_RADIUS = 4;
     private static final int CANOPY_HORIZONTAL_PADDING = 4;
     private static final int CANOPY_VERTICAL_PADDING = 4;
     private static final int MAX_SCAN_POSITIONS_PER_SERVER_TICK = 8192;
@@ -130,7 +132,7 @@ final class LumberjackTreeScanner {
                 if (examinedLogs.contains(immutableCandidate)) {
                     continue;
                 }
-                if (LumberjackTreeReservations.isLogReservedByOther(
+                if (LumberjackTreeClaims.isLogClaimedByOther(
                         level, villager.getUUID(), immutableCandidate)) {
                     continue;
                 }
@@ -141,7 +143,7 @@ final class LumberjackTreeScanner {
                 }
 
                 TreeSnapshot found = scanTree(level, immutableCandidate, examinedLogs);
-                if (found != null && !LumberjackTreeReservations.isLogReservedByOther(
+                if (found != null && !LumberjackTreeClaims.isClaimedByOther(
                         level, villager.getUUID(), found.logs())) {
                     candidates.add(found);
                 }
@@ -174,7 +176,7 @@ final class LumberjackTreeScanner {
     private void beginSearch(ServerLevel level, BlockPos origin, int searchRange) {
         // Remove disconnected/dead lumberjacks once for the whole search. The
         // old implementation performed this cleanup for every candidate tree.
-        LumberjackTreeReservations.prune(level);
+        LumberjackTreeClaims.prune(level);
         activeSearchLevel = level;
         activeSearchOrigin = origin.immutable();
         activeSearchRange = searchRange;
@@ -237,13 +239,39 @@ final class LumberjackTreeScanner {
 
     @Nullable
     private TreeSnapshot scanTree(ServerLevel level, BlockPos seed, Set<BlockPos> examinedLogs) {
-        Set<BlockPos> logs = connectedBlocks(level, seed, BlockTags.LOGS, MAX_LOGS);
+        VillageRegistryData registry = VillageRegistryData.get(level);
+        Set<BlockPos> logs = connectedTreeLogs(level, registry, seed);
         examinedLogs.addAll(logs);
         // The size check comes first: it is free, and the checks below look up every log.
         if (logs.size() < MIN_LOGS || logs.size() >= MAX_LOGS) {
             return null;
         }
-        if (logs.stream().anyMatch(pos -> isProtectedBuildingLog(level, pos))) {
+        // A torch on the trunk marks a tree to keep. The plains village center tree generates with
+        // one on each side, and a player can keep any other tree the same way.
+        if (logs.stream().anyMatch(pos -> hasAttachedTorch(level, pos))) {
+            return null;
+        }
+        BlockPos base = logs.stream()
+                .filter(pos -> {
+                    BlockPos below = pos.below();
+                    BlockState belowState = getLoadedBlockState(level, below);
+                    return belowState != null && belowState.isFaceSturdy(level, below, Direction.UP);
+                })
+                .min(Comparator.comparingInt(BlockPos::getY))
+                .orElse(null);
+        if (base == null) {
+            return null;
+        }
+        LumberjackTerritory territory = LumberjackTerritory.of(level, villager);
+        if (!logs.stream().allMatch(territory::allows)) {
+            return null;
+        }
+        // A tree on a recorded spot may be cut near buildings, provided it keeps a tree's width:
+        // anything wider has joined logs that did not grow there.
+        boolean grownOnSpot = registry.isSaplingSpot(base)
+                && logs.stream().allMatch(pos -> Math.abs(pos.getX() - base.getX()) <= SPOT_TREE_RADIUS
+                && Math.abs(pos.getZ() - base.getZ()) <= SPOT_TREE_RADIUS);
+        if (!grownOnSpot && logs.stream().anyMatch(pos -> isProtectedBuildingLog(level, pos))) {
             return null;
         }
         if (logs.stream().anyMatch(pos -> {
@@ -293,24 +321,8 @@ final class LumberjackTreeScanner {
 
         BlockBounds logBounds = BlockBounds.around(logs);
         Set<BlockPos> leaves = connectedCanopy(level, directLeaves, logBounds, MAX_LEAVES);
-        if (leaves.size() < MIN_LEAVES || leaves.size() >= MAX_LEAVES) {
-            return null;
-        }
-
-        // A torch on the trunk marks a tree to keep. The plains village center tree generates with
-        // one on each side, and a player can keep any other tree the same way.
-        if (logs.stream().anyMatch(pos -> hasAttachedTorch(level, pos))) {
-            return null;
-        }
-        BlockPos base = logs.stream()
-                .filter(pos -> {
-                    BlockPos below = pos.below();
-                    BlockState belowState = getLoadedBlockState(level, below);
-                    return belowState != null && belowState.isFaceSturdy(level, below, Direction.UP);
-                })
-                .min(Comparator.comparingInt(BlockPos::getY))
-                .orElse(null);
-        if (base == null) {
+        // Neighbouring farm trees share one canopy, so a spot tree may reach the leaf limit.
+        if (leaves.size() < MIN_LEAVES || (!grownOnSpot && leaves.size() >= MAX_LEAVES)) {
             return null;
         }
 
@@ -377,30 +389,25 @@ final class LumberjackTreeScanner {
                         && Math.abs(pos.getZ() - anchor.getZ()) <= horizontalRadius);
     }
 
-    private Set<BlockPos> connectedBlocks(ServerLevel level, BlockPos seed,
-                                          TagKey<Block> tag, int limit) {
-        return connectedBlocks(level, Set.of(seed), tag, limit);
-    }
-
-    private Set<BlockPos> connectedBlocks(ServerLevel level, Set<BlockPos> seeds,
-                                          TagKey<Block> tag, int limit) {
+    /** Face-connected logs from the seed. A lumbermill's own logs are never part of a tree. */
+    private Set<BlockPos> connectedTreeLogs(ServerLevel level, VillageRegistryData registry, BlockPos seed) {
         Set<BlockPos> found = new HashSet<>();
         ArrayDeque<BlockPos> queue = new ArrayDeque<>();
-        for (BlockPos seed : seeds) {
-            BlockState seedState = getLoadedBlockState(level, seed);
-            if (seedState != null && seedState.is(tag) && found.add(seed.immutable())) {
-                queue.add(seed.immutable());
-            }
+        BlockState seedState = getLoadedBlockState(level, seed);
+        if (seedState != null && seedState.is(BlockTags.LOGS) && !registry.isLumbermillLog(seed)) {
+            found.add(seed.immutable());
+            queue.add(seed.immutable());
         }
 
-        while (!queue.isEmpty() && found.size() < limit) {
+        while (!queue.isEmpty() && found.size() < MAX_LOGS) {
             BlockPos current = queue.removeFirst();
             for (Direction direction : Direction.values()) {
                 BlockPos next = current.relative(direction);
                 BlockState nextState = getLoadedBlockState(level, next);
-                if (nextState != null && nextState.is(tag) && found.add(next.immutable())) {
+                if (nextState != null && nextState.is(BlockTags.LOGS) && !registry.isLumbermillLog(next)
+                        && found.add(next.immutable())) {
                     queue.addLast(next.immutable());
-                    if (found.size() >= limit) {
+                    if (found.size() >= MAX_LOGS) {
                         break;
                     }
                 }

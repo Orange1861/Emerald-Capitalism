@@ -137,8 +137,6 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
     @Nullable
     private BlockPos navigationTarget;
     @Nullable
-    private BlockPos reservedWorkPosition;
-    @Nullable
     private BlockPos breakingPos;
     @Nullable
     private BlockPos jobSiteTarget;
@@ -332,7 +330,6 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
         }
         tree = null;
         navigationTarget = null;
-        reservedWorkPosition = null;
         jobSiteTarget = null;
         returningToJobSite = false;
         trip = Trip.NONE;
@@ -580,15 +577,13 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
     // ------------------------------------------------------------------ tree selection
 
     private boolean selectTrackedSaplingTree(ServerLevel level, Villager villager) {
-        List<LumberjackSaplingCache.Candidate> grownSaplings = LumberjackSaplingCache.findGrownSaplings(
-                level, villager.getUUID(), villager.blockPosition(), searchRange, 16);
-        for (LumberjackSaplingCache.Candidate sapling : grownSaplings) {
-            if (LumberjackTreeReservations.isLogReservedByOther(
-                    level, villager.getUUID(), List.of(sapling.position()))) {
+        List<BlockPos> grownSpots = LumberjackSaplings.findGrown(level,
+                LumberjackTerritory.of(level, villager).home(), villager.blockPosition(), searchRange, 16);
+        for (BlockPos spot : grownSpots) {
+            if (LumberjackTreeClaims.isClaimedByOther(level, villager.getUUID(), List.of(spot))) {
                 continue;
             }
-            LumberjackTreeScanner.TreeSnapshot candidate = treeScanner.findCandidateTreeAt(
-                    level, sapling.position());
+            LumberjackTreeScanner.TreeSnapshot candidate = treeScanner.findCandidateTreeAt(level, spot);
             if (candidate == null) {
                 continue;
             }
@@ -622,7 +617,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
                     if (candidate == null) {
                         continue;
                     }
-                    if (LumberjackTreeReservations.isReservedByOther(
+                    if (LumberjackTreeClaims.isClaimedByOther(
                             level, villager.getUUID(), candidate.logs())) {
                         reservedTreeFound = true;
                         continue;
@@ -660,21 +655,20 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
     private boolean selectNextTree(ServerLevel level, Villager villager) {
         while (nextCandidateIndex < candidateTrees.size()) {
             LumberjackTreeScanner.TreeSnapshot candidate = candidateTrees.get(nextCandidateIndex++);
-            if (LumberjackTreeReservations.isReservedByOther(level, villager.getUUID(), candidate.logs())
+            if (LumberjackTreeClaims.isClaimedByOther(level, villager.getUUID(), candidate.logs())
                     || isSetAsideAsUnreachable(level, candidate.base())) {
                 continue;
             }
             BlockPos approach = findReachableTreeApproach(level, villager, candidate);
             if (approach == null
-                    || !LumberjackTreeReservations.tryReserve(
-                    level, villager.getUUID(), candidate.logs(), approach)) {
+                    || !LumberjackTreeClaims.tryClaim(level, villager.getUUID(),
+                    LumberjackTerritory.of(level, villager).home(), candidate.logs(), approach)) {
                 continue;
             }
             tree = candidate;
             EmeraldCapitalism.LOGGER.debug("[ECAP][Lumberjack] TREE_SELECTED villager={} base={} logs={} approach={}",
                     villager.getUUID(), candidate.base(), candidate.logs().size(), approach);
             navigationTarget = approach;
-            reservedWorkPosition = approach.immutable();
             nextLogIndex = 0;
             breakTicks = 0;
             logsCollectedThisTree = 0;
@@ -684,7 +678,6 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
         }
         tree = null;
         navigationTarget = null;
-        reservedWorkPosition = null;
         return false;
     }
 
@@ -807,6 +800,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
             return false;
         }
         BlockPos origin = villager.blockPosition();
+        LumberjackTerritory territory = LumberjackTerritory.of(level, villager);
         int targetX = Integer.signum(target.getX() - origin.getX());
         int targetZ = Integer.signum(target.getZ() - origin.getZ());
         boolean cleared = false;
@@ -820,7 +814,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
                         continue;
                     }
                     BlockPos candidate = origin.offset(dx, y, dz);
-                    if (!tree.leaves().contains(candidate)) {
+                    if (!tree.leaves().contains(candidate) || !territory.allows(candidate)) {
                         continue;
                     }
                     BlockState state = getLoadedBlockState(level, candidate);
@@ -945,9 +939,10 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
             return;
         }
         clearBreakingProgress(level, villager);
+        LumberjackTerritory territory = LumberjackTerritory.of(level, villager);
         for (BlockPos leafPos : tree.leaves()) {
             BlockState leafState = getLoadedBlockState(level, leafPos);
-            if (leafState != null && leafState.is(BlockTags.LEAVES)) {
+            if (leafState != null && leafState.is(BlockTags.LEAVES) && territory.allows(leafPos)) {
                 List<ItemStack> drops = Block.getDrops(leafState, level, leafPos, null, villager, ItemStack.EMPTY);
                 if (level.destroyBlock(leafPos, false, villager)) {
                     collectDrops(level, villager, drops);
@@ -955,7 +950,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
             }
         }
         for (BlockPos log : tree.logs()) {
-            LumberjackSaplingCache.forget(level, villager.getUUID(), log);
+            territory.data().forgetSaplingSpot(log);
         }
         replant(level, villager, tree.base(), tree.sapling());
         allocateCharcoalQuota(level, villager, logsCollectedThisTree);
@@ -994,7 +989,8 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
 
     private void replant(ServerLevel level, Villager villager, BlockPos base, Item preferredSapling) {
         BlockState baseState = getLoadedBlockState(level, base);
-        if (baseState == null || !baseState.isAir()) {
+        LumberjackTerritory territory = LumberjackTerritory.of(level, villager);
+        if (baseState == null || !baseState.isAir() || !territory.allows(base)) {
             return;
         }
         for (int slot = 0; slot < villager.getInventory().getContainerSize(); slot++) {
@@ -1010,7 +1006,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
             if (!level.setBlock(base, saplingState, 3)) {
                 continue;
             }
-            LumberjackSaplingCache.trackPlaced(level, villager.getUUID(), base, saplingBlock);
+            territory.data().recordPlantedSapling(territory.home(), base, saplingBlock);
             stack.shrink(1);
             villager.getInventory().setItem(slot, stack.isEmpty() ? ItemStack.EMPTY : stack);
             return;
@@ -1018,10 +1014,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
     }
 
     private void releaseTreeReservation(ServerLevel level, Villager villager) {
-        if (tree != null) {
-            LumberjackTreeReservations.release(level, villager.getUUID(), tree.logs(), reservedWorkPosition);
-        }
-        reservedWorkPosition = null;
+        LumberjackTreeClaims.giveUp(level, villager.getUUID());
     }
 
     // ------------------------------------------------------------------ charcoal quota
@@ -1034,7 +1027,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
     private void allocateCharcoalQuota(ServerLevel level, Villager villager, int newlyCollectedLogs) {
         LumberjackProductionAttachment production = villager.getData(
                 EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION);
-        VillageRecord village = villageOf(level, villager);
+        VillageRecord village = LumberjackTerritory.homeVillage(level, villager);
         if (village == null || village.getFurnacePool(level.getGameTime()).furnaces().isEmpty()) {
             if (village != null && village.hasReconciledFurnacePool()) {
                 production.setCharcoalQuota(0.0D);
@@ -1076,12 +1069,6 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
 
     // ------------------------------------------------------------------ furnace production
 
-    @Nullable
-    private static VillageRecord villageOf(ServerLevel level, Villager villager) {
-        VillageRecord village = VillageRegistryData.get(level).getVillageFor(villager.blockPosition());
-        return village != null && village.hasMember(villager.getUUID()) ? village : null;
-    }
-
     private static boolean hasTrackedProduction(Villager villager) {
         return villager.getData(EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION)
                 .getPendingCharcoalFurnace().isPresent();
@@ -1093,7 +1080,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
 
     @Nullable
     private FurnacePool poolOf(ServerLevel level, Villager villager) {
-        VillageRecord village = villageOf(level, villager);
+        VillageRecord village = LumberjackTerritory.homeVillage(level, villager);
         return village == null ? null : village.getFurnacePool(level.getGameTime());
     }
 
@@ -1134,10 +1121,22 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
 
     /**
      * Asks the village for a furnace, only with a full batch of quota logs in hand. A refusal
-     * leaves the lumberjack cutting; it never walks to a furnace it was not given.
+     * leaves the lumberjack cutting; it never walks to a furnace it was not given. A furnace
+     * already given but not yet loaded, because the walk to it was cut short, is due again.
      */
     private boolean askForFurnace(ServerLevel level, Villager villager, long gameTime) {
-        if (gameTime < nextProductionAskTick || currentGrant(level, villager) != null || !hasReadyBatch(villager)) {
+        if (gameTime < nextProductionAskTick) {
+            return false;
+        }
+        FurnacePool.Grant held = currentGrant(level, villager);
+        if (held != null) {
+            if (held.batch().logsLoaded() > 0) {
+                return false;
+            }
+            nextProductionAskTick = gameTime + PRODUCTION_ASK_INTERVAL_TICKS;
+            return true;
+        }
+        if (!hasReadyBatch(villager)) {
             return false;
         }
         nextProductionAskTick = gameTime + PRODUCTION_ASK_INTERVAL_TICKS;
@@ -1185,7 +1184,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
         }
         if (!(BankEmployeeLookup.getLoadedBlockEntity(level, furnacePos) instanceof FurnaceBlockEntity furnace)) {
             // A removed furnace drops its claim; the owner rejoins the queue.
-            VillageRecord village = villageOf(level, villager);
+            VillageRecord village = LumberjackTerritory.homeVillage(level, villager);
             if (village != null) {
                 village.onFurnaceRemoved(level, furnacePos);
             }
@@ -1276,6 +1275,19 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
                 EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION);
         int wanted = seed ? 1 : Math.min(FUEL_ITEMS_PER_CHARCOAL,
                 CharcoalProductionPolicy.wholeConversions(production.getCharcoalQuota(), countLogsInInventory(villager)));
+        // Planks left from an earlier batch may not last: swap them for charcoal, or load less.
+        if (!seed && fuel.is(ItemTags.PLANKS)
+                && CharcoalProductionPolicy.conversionsFromPlanks(fuel.getCount()) < wanted) {
+            if (removeOneItem(villager, Items.CHARCOAL)) {
+                ItemStack leftover = fuel.copy();
+                fuel = new ItemStack(Items.CHARCOAL);
+                fuelPlaced = 1;
+                furnace.setItem(FURNACE_FUEL_SLOT, fuel);
+                collectDrops(level, villager, List.of(leftover));
+            } else {
+                wanted = CharcoalProductionPolicy.conversionsFromPlanks(fuel.getCount());
+            }
+        }
         Item logItem = firstLogItem(villager);
         int loaded = 0;
         while (logItem != null && loaded < wanted && removeOneItem(villager, logItem)) {

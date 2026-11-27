@@ -10,13 +10,18 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import com.orangevillager61.emeraldcapitalism.EmeraldCapitalism;
 import com.orangevillager61.emeraldcapitalism.network.VillagePOIDataCache;
 import com.orangevillager61.emeraldcapitalism.util.VillagerNameRefreshScheduler;
+import com.orangevillager61.emeraldcapitalism.world.forestry.SaplingSpots;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.phys.AABB;
 
@@ -29,6 +34,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -166,7 +173,12 @@ public class VillageRegistryData extends SavedData {
                     .forGetter(data -> data.pendingManagerPlacements.stream()
                             .map(PendingPlacementState::from).toList()),
             Codec.INT.optionalFieldOf("next_village_number", 1)
-                    .forGetter(data -> data.nextVillageNumber)
+                    .forGetter(data -> data.nextVillageNumber),
+            SaplingSpots.CODEC.optionalFieldOf("lumbermill_saplings", new SaplingSpots())
+                    .forGetter(data -> data.lumbermillSaplings),
+            BlockPos.CODEC.sizeLimitedListOf(MAX_PERSISTED_REGISTRY_ENTRIES)
+                    .optionalFieldOf("lumbermill_logs", List.of())
+                    .forGetter(data -> new ArrayList<>(data.lumbermillLogs))
     ).apply(instance, VillageRegistryData::fromCodec));
 
     private final Map<UUID, VillageRecord> villages = new HashMap<>();
@@ -178,6 +190,10 @@ public class VillageRegistryData extends SavedData {
     private final Set<Long> generatedLumbermillStructures = new HashSet<>();
     /** Footprints of every generated lumbermill; a pool furnace must stand inside one. */
     private final List<BoundingBox> lumbermillFootprints = new ArrayList<>();
+    /** Tree spots built into lumbermills; village plantings are saved on the village record. */
+    private final SaplingSpots lumbermillSaplings = new SaplingSpots();
+    /** Logs that are part of a lumbermill building and are never felled. */
+    private final Set<BlockPos> lumbermillLogs = new LinkedHashSet<>();
     /** Persistent positions for abandoned-village vaults placed outside vanilla structure starts. */
     private final Set<Long> abandonedVaultPositions = new HashSet<>();
     /** Persistent villageId → registered bank position, used to avoid volume scans. */
@@ -217,7 +233,9 @@ public class VillageRegistryData extends SavedData {
             List<Long> abandonedVaultPositions,
             List<BankPosition> bankPositions,
             List<PendingPlacementState> pendingManagerPlacements,
-            int nextVillageNumber
+            int nextVillageNumber,
+            SaplingSpots lumbermillSaplings,
+            List<BlockPos> lumbermillLogs
     ) {
         VillageRegistryData data = new VillageRegistryData();
         for (VillageRecord village : villages) {
@@ -248,6 +266,8 @@ public class VillageRegistryData extends SavedData {
             data.pendingManagerPlacements.add(pending.toPendingPlacement());
         }
         data.nextVillageNumber = normalizeNextVillageNumber(nextVillageNumber);
+        data.lumbermillSaplings.addAll(lumbermillSaplings);
+        data.lumbermillLogs.addAll(lumbermillLogs);
         data.rebuildSpatialIndex();
         return data;
     }
@@ -372,6 +392,62 @@ public class VillageRegistryData extends SavedData {
             }
         }
         return false;
+    }
+
+    /**
+     * Records the logs and saplings of a lumbermill that was just written to the world, in one
+     * pass, so that no tree spot is known before the building logs around it are protected.
+     * The whole footprint must be loaded.
+     */
+    public void recordLumbermillTrees(ServerLevel level, BoundingBox footprint) {
+        for (BlockPos position : BlockPos.betweenClosed(
+                footprint.minX(), footprint.minY(), footprint.minZ(),
+                footprint.maxX(), footprint.maxY(), footprint.maxZ())) {
+            BlockState state = level.getBlockState(position);
+            if (state.is(BlockTags.SAPLINGS)) {
+                lumbermillSaplings.put(position, state.getBlock());
+            } else if (state.is(BlockTags.LOGS) && lumbermillLogs.size() < MAX_PERSISTED_REGISTRY_ENTRIES) {
+                lumbermillLogs.add(position.immutable());
+            }
+        }
+        setDirty();
+    }
+
+    public boolean isLumbermillLog(BlockPos position) {
+        return lumbermillLogs.contains(position);
+    }
+
+    /** Records a planted tree on the planting village, or with the level if it has none. */
+    public void recordPlantedSapling(@Nullable VillageRecord village, BlockPos position, Block sapling) {
+        forgetSaplingSpot(position);
+        SaplingSpots spots = village == null ? lumbermillSaplings : village.getSaplingSpots();
+        spots.put(position, sapling);
+        setDirty();
+    }
+
+    /** True if any village or lumbermill grows a tree at this position. */
+    public boolean isSaplingSpot(BlockPos position) {
+        return lumbermillSaplings.contains(position)
+                || villages.values().stream().anyMatch(village -> village.getSaplingSpots().contains(position));
+    }
+
+    /** The lumbermill tree spots together with the village's own plantings. */
+    public Map<BlockPos, ResourceLocation> getSaplingSpots(@Nullable VillageRecord village) {
+        Map<BlockPos, ResourceLocation> spots = new LinkedHashMap<>(lumbermillSaplings.view());
+        if (village != null) {
+            spots.putAll(village.getSaplingSpots().view());
+        }
+        return spots;
+    }
+
+    public void forgetSaplingSpot(BlockPos position) {
+        boolean removed = lumbermillSaplings.remove(position);
+        for (VillageRecord village : villages.values()) {
+            removed |= village.getSaplingSpots().remove(position);
+        }
+        if (removed) {
+            setDirty();
+        }
     }
 
     public boolean hasGeneratedLumbermillStructure(long structureKey) {

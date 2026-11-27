@@ -1,7 +1,6 @@
 package com.orangevillager61.emeraldcapitalism.world.village;
 
 import com.orangevillager61.emeraldcapitalism.EmeraldCapitalism;
-import com.orangevillager61.emeraldcapitalism.entity.ai.LumberjackSaplingCache;
 import com.orangevillager61.emeraldcapitalism.util.ModIds;
 import com.orangevillager61.emeraldcapitalism.util.SpawnReasonCompat;
 import com.orangevillager61.emeraldcapitalism.world.villagefarms.ChunkLoadBudget;
@@ -440,7 +439,7 @@ public final class VillageLumbermillStructurePlacer {
             replaceJigsawBlocks(level, box, origin.getY(), plan.template().getSize().getY(),
                     plan.rotation());
             correctEntranceStairFacing(level, plan);
-            LumberjackSaplingCache.trackLumbermillSaplings(level, box);
+            VillageRegistryData.get(level).recordLumbermillTrees(level, box);
             EmeraldCapitalism.LOGGER.info(
                     "[ECAP] Placed mandatory village lumbermill {} at {}",
                     plan.templateLocation(), origin);

@@ -43,6 +43,15 @@ class CharcoalProductionPolicyTest {
     }
 
     @Test
+    void eachPlankSmeltsOneAndAHalfWholeLogs() {
+        assertEquals(0, CharcoalProductionPolicy.conversionsFromPlanks(-1));
+        assertEquals(0, CharcoalProductionPolicy.conversionsFromPlanks(0));
+        assertEquals(1, CharcoalProductionPolicy.conversionsFromPlanks(1));
+        assertEquals(4, CharcoalProductionPolicy.conversionsFromPlanks(3));
+        assertEquals(9, CharcoalProductionPolicy.conversionsFromPlanks(6));
+    }
+
+    @Test
     void charcoalBatchRequiresEightAssignedLogs() {
         assertEquals(0, CharcoalProductionPolicy.readyBatchConversions(7.99D, 64));
         assertEquals(0, CharcoalProductionPolicy.readyBatchConversions(20.0D, 7));

@@ -77,6 +77,11 @@ public final class CharcoalProductionPolicy {
         return conversions >= MIN_CHARCOAL_BATCH_LOGS ? conversions : 0;
     }
 
+    /** Whole logs that wooden planks can smelt: each plank burns for one and a half. */
+    public static int conversionsFromPlanks(int planks) {
+        return planks <= 0 ? 0 : (int) Math.min(Integer.MAX_VALUE, planks * 3L / 2L);
+    }
+
     /** Removes successfully completed conversions from the pending quota. */
     public static double afterConversions(double pendingQuota, int convertedLogs) {
         double safeQuota = sanitizeQuota(pendingQuota);

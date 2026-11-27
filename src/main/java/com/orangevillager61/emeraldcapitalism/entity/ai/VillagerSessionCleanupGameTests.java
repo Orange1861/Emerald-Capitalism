@@ -211,7 +211,7 @@ public final class VillagerSessionCleanupGameTests {
             Held overworld = hold(helper, 2, new BlockPos(0, 0, 0), new BlockPos(9, 3, 19));
             UUID netherOwner = UUID.randomUUID();
             BlockPos netherLog = new BlockPos(1, 70, 1);
-            LumberjackTreeReservations.tryReserve(nether, netherOwner, List.of(netherLog));
+            LumberjackTreeClaims.tryClaim(nether, netherOwner, null, List.of(netherLog), null);
             VillagerLadderClaims.LadderColumn netherColumn = new VillagerLadderClaims.LadderColumn(
                     Level.NETHER, 1, 1, 70, 72);
             helper.assertTrue(VillagerLadderClaims.tryClaim(overworld.villager(), netherColumn),
@@ -219,7 +219,7 @@ public final class VillagerSessionCleanupGameTests {
 
             VillagerSessionCleanup.onLevelUnload(new LevelEvent.Unload(nether));
 
-            helper.assertFalse(LumberjackTreeReservations.isLogReservedByOther(
+            helper.assertFalse(LumberjackTreeClaims.isLogClaimedByOther(
                             nether, UUID.randomUUID(), netherLog),
                     "Nether unload left its tree reservation");
             helper.assertFalse(VillagerLadderClaims.isOwnedBy(overworld.villager(), netherColumn),
@@ -333,7 +333,7 @@ public final class VillagerSessionCleanupGameTests {
         helper.assertTrue(village.claimDoorPosition(door, id), "fixture farmer could not claim a door");
 
         BlockPos log = helper.absolutePos(new BlockPos(localX, 1, 12));
-        helper.assertTrue(LumberjackTreeReservations.tryReserve(level, id, List.of(log)),
+        helper.assertTrue(LumberjackTreeClaims.tryClaim(level, id, null, List.of(log), null),
                 "fixture farmer could not reserve a log");
 
         BlockPos ladderPos = villager.blockPosition();
@@ -358,7 +358,7 @@ public final class VillagerSessionCleanupGameTests {
                 stage + ": repair claim lost");
         helper.assertTrue(held.village().getClaimedDoorPositions().contains(held.door()),
                 stage + ": door claim lost");
-        helper.assertTrue(LumberjackTreeReservations.isLogReservedByOther(
+        helper.assertTrue(LumberjackTreeClaims.isLogClaimedByOther(
                 helper.getLevel(), UUID.randomUUID(), held.log()), stage + ": reservation lost");
         helper.assertTrue(VillagerLadderClaims.isOwnedBy(held.villager(), held.ladder()),
                 stage + ": ladder claim lost");
@@ -374,7 +374,7 @@ public final class VillagerSessionCleanupGameTests {
                 stage + " left the repair claim");
         helper.assertFalse(held.village().getClaimedDoorPositions().contains(held.door()),
                 stage + " left the door claim");
-        helper.assertFalse(LumberjackTreeReservations.isLogReservedByOther(
+        helper.assertFalse(LumberjackTreeClaims.isLogClaimedByOther(
                 helper.getLevel(), UUID.randomUUID(), held.log()), stage + " left the reservation");
         helper.assertTrue(held.village().getRepairQueue().contains(held.work()),
                 stage + " discarded durable repair work");
