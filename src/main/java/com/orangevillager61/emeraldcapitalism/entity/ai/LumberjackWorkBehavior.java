@@ -17,6 +17,7 @@ import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
 import com.orangevillager61.emeraldcapitalism.world.forestry.CharcoalProductionPolicy;
 import com.orangevillager61.emeraldcapitalism.world.forestry.FurnaceClaim;
 import com.orangevillager61.emeraldcapitalism.world.forestry.FurnacePool;
+import com.orangevillager61.emeraldcapitalism.world.forestry.TreeSearchPlan;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import net.minecraft.core.BlockPos;
@@ -25,6 +26,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.ai.behavior.Behavior;
+import net.minecraft.world.entity.ai.behavior.BlockPosTracker;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
 import net.minecraft.world.entity.npc.Villager;
@@ -37,9 +39,11 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.pathfinder.PathComputationType;
+import net.minecraft.world.phys.Vec3;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -86,6 +90,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
     private static final double ARRIVAL_DISTANCE_SQ = 9.0D;
     private static final double MAX_VERTICAL_REACH_ABOVE_HEAD = 10.0D;
     private static final float SPEED_MODIFIER = 0.6F;
+    private static final float MAX_WORK_LOOK_PITCH = 90.0F;
     private static final int CLOSE_ENOUGH = 1;
     private static final long JOURNEY_TIMEOUT_TICKS = 600L;
     private static final int HAND_BREAK_TICKS_PER_HARDNESS = 30;
@@ -94,6 +99,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
     private static final int BANK_LOOKUP_INTERVAL_TICKS = 20;
     private static final int MAX_NAVIGATION_FAILURES = 20;
     private static final int MAX_UPPER_TRUNK_APPROACHES = 4;
+    private static final long UNREACHABLE_TREE_RETRY_TICKS = 6_000L;
     private static final int PRODUCTION_ASK_INTERVAL_TICKS = 100;
     private static final int FULL_INVENTORY_RECHECK_TICKS = 20;
     private static final int FURNACE_INPUT_SLOT = 0;
@@ -120,6 +126,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
     private final BrainMovementIntent intent = new BrainMovementIntent(
             "emeraldcapitalism:lumberjack_work", false, JOURNEY_TIMEOUT_TICKS);
     private LumberjackTreeScanner treeScanner;
+    private boolean localProbeComplete;
     @Nullable
     private LumberjackTreeScanner.TreeSnapshot tree;
     @Nullable
@@ -130,6 +137,8 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
     private BlockPos breakingPos;
     @Nullable
     private BlockPos jobSiteTarget;
+    @Nullable
+    private BlockPosTracker workLookTarget;
     private int nextLogIndex;
     private int breakTicks;
     private int logsCollectedThisTree;
@@ -148,6 +157,8 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
     private int navigationFailures;
     private List<LumberjackTreeScanner.TreeSnapshot> candidateTrees = List.of();
     private int nextCandidateIndex;
+    /** Trees whose journey failed, by base, so the search does not walk at them again at once. */
+    private final Map<BlockPos, Long> unreachableTreesUntil = new HashMap<>();
     private int searchRange = LumberjackTreeScanner.INITIAL_SEARCH_RANGE;
     private final VillagerNavigationWatchdog navigationWatchdog = new VillagerNavigationWatchdog();
     private boolean returningToJobSite;
@@ -196,9 +207,15 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
         ensureScanner(villager);
         // A tree beside the lumberjack should not wait behind the bounded world scan. This probe
         // is deliberately small; the full resumable scanner stays authoritative farther away.
-        LocalTreeProbeResult localTreeResult = PerformanceTimingCounters.measure(
-                PerformanceTimingCounters.Operation.LUMBERJACK_LOCAL_TREE_PROBE,
-                () -> probeLocallyVisibleTrees(level, villager));
+        // It runs once per search, repeating only while the shared scan budget cuts it short.
+        if (treeScanner.startsNewSearch(level, searchRange)) {
+            localProbeComplete = false;
+        }
+        LocalTreeProbeResult localTreeResult = localProbeComplete
+                ? LocalTreeProbeResult.NONE
+                : PerformanceTimingCounters.measure(
+                        PerformanceTimingCounters.Operation.LUMBERJACK_LOCAL_TREE_PROBE,
+                        () -> probeLocallyVisibleTrees(level, villager));
         if (localTreeResult == LocalTreeProbeResult.SELECTED) {
             treeScanner.resetSearch();
             searchRange = LumberjackTreeScanner.INITIAL_SEARCH_RANGE;
@@ -233,8 +250,9 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
         }
 
         treeScanner.resetSearch();
+        nextSearchTick = level.getGameTime() + TreeSearchPlan.delayAfterEmptySearch(
+                searchRange, LumberjackTreeScanner.MAX_SEARCH_RANGE, EMPTY_SEARCH_INTERVAL_TICKS);
         searchRange = nextSearchRange();
-        nextSearchTick = level.getGameTime() + EMPTY_SEARCH_INTERVAL_TICKS;
         candidateTrees = List.of();
         nextCandidateIndex = 0;
         return false;
@@ -276,6 +294,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
     protected void stop(@Nonnull ServerLevel level, @Nonnull Villager villager, long gameTime) {
         debug(villager, gameTime, "STOP");
         intent.release(villager);
+        releaseWorkLook(villager);
         clearBreakingProgress(level, villager);
         releaseTreeReservation(level, villager);
         if (logsCollectedThisTree > 0) {
@@ -336,6 +355,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
             navigationFailures = 0;
         }
         if (!isWithinWorkReach(villager, target)) {
+            releaseWorkLook(villager);
             travel(level, villager, gameTime, () -> moveToCurrentTarget(level, villager, gameTime));
             return;
         }
@@ -373,6 +393,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
             breakingPos = target.immutable();
         }
 
+        lookAtWork(villager, target);
         breakTicks++;
         int requiredBreakTicks = handBreakTicks(level, target, state);
         updateBreakingProgress(level, villager, target, requiredBreakTicks);
@@ -427,6 +448,30 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
         navigationTarget = null;
         navigationFailures = 0;
         navigationWatchdog.reset();
+    }
+
+    /**
+     * Faces the log being cut. The memory keeps vanilla's look behaviors from choosing another
+     * target; the direct call lifts the villager's 40 degree pitch limit so it can look up a
+     * trunk. {@code LookAtTargetSink} is a CORE behavior and has already ticked, so this wins.
+     */
+    private void lookAtWork(Villager villager, BlockPos target) {
+        if (workLookTarget == null || !workLookTarget.currentBlockPosition().equals(target)) {
+            workLookTarget = new BlockPosTracker(target);
+        }
+        villager.getBrain().setMemory(MemoryModuleType.LOOK_TARGET, workLookTarget);
+        Vec3 center = workLookTarget.currentPosition();
+        villager.getLookControl().setLookAt(center.x, center.y, center.z,
+                villager.getMaxHeadYRot(), MAX_WORK_LOOK_PITCH);
+    }
+
+    /** Erases only the look target this behavior published. */
+    private void releaseWorkLook(Villager villager) {
+        if (workLookTarget != null
+                && villager.getBrain().getMemory(MemoryModuleType.LOOK_TARGET).orElse(null) == workLookTarget) {
+            villager.getBrain().eraseMemory(MemoryModuleType.LOOK_TARGET);
+        }
+        workLookTarget = null;
     }
 
     private boolean isWithinWorkReach(Villager villager, BlockPos target) {
@@ -524,6 +569,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
         BlockPos origin = villager.blockPosition();
         boolean reservedTreeFound = false;
         int positionsToCheck = LumberjackTreeScanner.claimScanBudget(level, LOCAL_TREE_PROBE_MAX_POSITIONS);
+        localProbeComplete = positionsToCheck == LOCAL_TREE_PROBE_MAX_POSITIONS;
         Set<BlockPos> examinedLogs = new HashSet<>();
         BlockPos.MutableBlockPos candidatePos = new BlockPos.MutableBlockPos();
         for (int dx = -LOCAL_TREE_PROBE_HORIZONTAL_RANGE; dx <= LOCAL_TREE_PROBE_HORIZONTAL_RANGE; dx++) {
@@ -580,7 +626,8 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
     private boolean selectNextTree(ServerLevel level, Villager villager) {
         while (nextCandidateIndex < candidateTrees.size()) {
             LumberjackTreeScanner.TreeSnapshot candidate = candidateTrees.get(nextCandidateIndex++);
-            if (LumberjackTreeReservations.isReservedByOther(level, villager.getUUID(), candidate.logs())) {
+            if (LumberjackTreeReservations.isReservedByOther(level, villager.getUUID(), candidate.logs())
+                    || isSetAsideAsUnreachable(level, candidate.base())) {
                 continue;
             }
             BlockPos approach = findReachableTreeApproach(level, villager, candidate);
@@ -635,7 +682,17 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
         return state != null && state.isPathfindable(PathComputationType.LAND);
     }
 
+    private boolean isSetAsideAsUnreachable(ServerLevel level, BlockPos base) {
+        Long until = unreachableTreesUntil.get(base);
+        return until != null && level.getGameTime() < until;
+    }
+
     private boolean selectNextTreeAfterNavigationFailure(ServerLevel level, Villager villager) {
+        long gameTime = level.getGameTime();
+        unreachableTreesUntil.values().removeIf(until -> until <= gameTime);
+        if (tree != null) {
+            unreachableTreesUntil.put(tree.base(), gameTime + UNREACHABLE_TREE_RETRY_TICKS);
+        }
         clearBreakingProgress(level, villager);
         allocateCharcoalQuota(level, villager, logsCollectedThisTree);
         releaseTreeReservation(level, villager);
@@ -645,6 +702,16 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> {
         breakTicks = 0;
         logsCollectedThisTree = 0;
         navigationWatchdog.reset();
+        // Giving up on a tree is a stage boundary too: a run of unreachable trees must not keep
+        // the furnace waiting.
+        if (collectionDue(level, villager, gameTime)
+                && startProductionTrip(level, villager, Trip.COLLECT)) {
+            return true;
+        }
+        if (askForFurnace(level, villager, gameTime)
+                && startProductionTrip(level, villager, Trip.LOAD)) {
+            return true;
+        }
         return selectNextTree(level, villager);
     }
 

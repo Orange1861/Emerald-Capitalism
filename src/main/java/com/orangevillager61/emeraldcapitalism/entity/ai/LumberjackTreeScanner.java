@@ -1,6 +1,7 @@
 package com.orangevillager61.emeraldcapitalism.entity.ai;
 
 import com.orangevillager61.emeraldcapitalism.util.LoadedChunkComposition;
+import com.orangevillager61.emeraldcapitalism.world.forestry.TreeSearchPlan;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
@@ -77,16 +78,22 @@ final class LumberjackTreeScanner {
         return findCandidateTrees(level, INITIAL_SEARCH_RANGE).stream().findFirst().orElse(null);
     }
 
-    List<TreeSnapshot> findCandidateTrees(ServerLevel level, int requestedSearchRange) {
-        int searchRange = Math.max(INITIAL_SEARCH_RANGE,
-                Math.min(MAX_SEARCH_RANGE, requestedSearchRange));
-        BlockPos origin = villager.blockPosition();
-        if (activeSearchLevel != level
+    /** True if the next {@link #findCandidateTrees} call starts a search instead of resuming one. */
+    boolean startsNewSearch(ServerLevel level, int requestedSearchRange) {
+        return activeSearchLevel != level
                 || activeSearchOrigin == null
-                || activeSearchOrigin.distSqr(origin) > SEARCH_ORIGIN_RESTART_DISTANCE_SQ
-                || activeSearchRange != searchRange
-                || activeComposition == null) {
-            beginSearch(level, origin, searchRange);
+                || activeSearchOrigin.distSqr(villager.blockPosition()) > SEARCH_ORIGIN_RESTART_DISTANCE_SQ
+                || activeSearchRange != clampSearchRange(requestedSearchRange)
+                || activeComposition == null;
+    }
+
+    private static int clampSearchRange(int requestedSearchRange) {
+        return Math.max(INITIAL_SEARCH_RANGE, Math.min(MAX_SEARCH_RANGE, requestedSearchRange));
+    }
+
+    List<TreeSnapshot> findCandidateTrees(ServerLevel level, int requestedSearchRange) {
+        if (startsNewSearch(level, requestedSearchRange)) {
+            beginSearch(level, villager.blockPosition(), clampSearchRange(requestedSearchRange));
         }
 
         if (!searchComplete) {
@@ -108,6 +115,8 @@ final class LumberjackTreeScanner {
                         searchOrigin.getY() + yOffset,
                         searchOrigin.getZ() + zOffset);
                 if (!composition.mayContain(candidate)) {
+                    searchIndex += TreeSearchPlan.positionsLeftInSection(
+                            candidate.getY(), VERTICAL_SEARCH_RANGE - yOffset);
                     continue;
                 }
                 BlockState candidateState = composition.getBlockStateIfLoaded(candidate);
@@ -228,6 +237,10 @@ final class LumberjackTreeScanner {
     private TreeSnapshot scanTree(ServerLevel level, BlockPos seed, Set<BlockPos> examinedLogs) {
         Set<BlockPos> logs = connectedBlocks(level, seed, BlockTags.LOGS, MAX_LOGS);
         examinedLogs.addAll(logs);
+        // The size check comes first: it is free, and the checks below look up every log.
+        if (logs.size() < MIN_LOGS || logs.size() >= MAX_LOGS) {
+            return null;
+        }
         if (logs.stream().anyMatch(pos -> isProtectedBuildingLog(level, pos))) {
             return null;
         }
@@ -235,9 +248,6 @@ final class LumberjackTreeScanner {
             BlockState state = getLoadedBlockState(level, pos);
             return state == null || isCherryLog(state);
         })) {
-            return null;
-        }
-        if (logs.size() < MIN_LOGS || logs.size() >= MAX_LOGS) {
             return null;
         }
 

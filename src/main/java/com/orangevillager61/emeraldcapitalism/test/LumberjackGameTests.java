@@ -112,6 +112,19 @@ public final class LumberjackGameTests {
                 "the lumberjack could not harvest a log ten blocks above its head"));
     }
 
+    @GameTest(template = "empty_20x3x20", batch = BATCH, timeoutTicks = 2_600)
+    public static void lumberjackLooksUpAtTheLogItIsCutting(GameTestHelper helper) {
+        prepareWork(helper);
+        buildTree(helper, TREE_BASE, 12);
+        Villager lumberjack = lumberjack(helper, 15, 1, 3);
+
+        // Negative pitch looks up. Vanilla villagers stop at 40 degrees, so a steeper pitch
+        // can only come from the lumberjack looking up the trunk.
+        helper.succeedWhen(() -> helper.assertTrue(
+                running(lumberjack) && lumberjack.getXRot() < -45.0F,
+                "the lumberjack did not look up at a log above it"));
+    }
+
     @GameTest(template = "empty_20x3x20", batch = BATCH, timeoutTicks = 2_200)
     public static void twoLumberjacksNeverWorkTheSameTree(GameTestHelper helper) {
         prepareWork(helper);
