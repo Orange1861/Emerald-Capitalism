@@ -1,6 +1,9 @@
 package com.orangevillager61.emeraldcapitalism.test;
 
 import com.orangevillager61.emeraldcapitalism.world.village.VillageLibraryStructurePlacer;
+import com.orangevillager61.emeraldcapitalism.world.village.VillageLumbermillStructurePlacer;
+import com.orangevillager61.emeraldcapitalism.world.village.VillageRoadPathGenerator;
+import com.orangevillager61.emeraldcapitalism.world.villagefarms.ChunkLoadBudget;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageTerrain;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageTerrainSnapshot;
 import com.orangevillager61.emeraldcapitalism.world.villagefarms.FarmPlacement;
@@ -79,6 +82,39 @@ public final class WorkerPlanningEquivalenceGameTests {
                 int expectedOrigin = "PLAINS".equals(biome) ? ground + 1 : ground;
                 helper.assertTrue(plan.origin().getY() == expectedOrigin,
                         biome + " library template is at " + plan.origin().getY() + ", expected " + expectedOrigin);
+            }
+            helper.succeed();
+        } finally {
+            releaseChunks(level, forced);
+        }
+    }
+
+    @GameTest(template = "empty_3x3x3", batch = "ecap_worker_equivalence")
+    public static void lumbermillPathStartsOnTheGroundAtItsDoor(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos bell = helper.absolutePos(new BlockPos(1, 1, 1));
+        List<int[]> forced = forceChunks(level, bell);
+        try {
+            VillageLumbermillStructurePlacer placer = new VillageLumbermillStructurePlacer();
+            VillageRoadPathGenerator.PreparedVillageRoads roads = new VillageRoadPathGenerator()
+                    .prepare(level, List.of());
+            // Plains has its entrance jigsaw one layer above the template's ground,
+            // savanna also authors a layer below it, and taiga and desert have no
+            // entrance jigsaw. The connector must start on the ground for all four.
+            for (String biome : List.of("PLAINS", "SAVANNA", "TAIGA", "DESERT")) {
+                VillageLumbermillStructurePlacer.PlannedLumbermill plan = placer.plan(level, bell, biome,
+                        List.of(), roads, new ChunkLoadBudget(), box -> false);
+                helper.assertTrue(plan != null, biome + " lumbermill search found no site on flat ground");
+                BlockPos path = plan.pathStart();
+                int ground = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                        path.getX(), path.getZ()) - 1;
+                helper.assertTrue(path.getY() == ground,
+                        biome + " lumbermill path starts at " + path.getY() + ", not on the ground " + ground);
+                helper.assertTrue(plan.groundY() == ground,
+                        biome + " lumbermill ground " + plan.groundY() + " is not the terrain " + ground);
+                int expectedOrigin = "SAVANNA".equals(biome) ? ground - 1 : ground;
+                helper.assertTrue(plan.origin().getY() == expectedOrigin,
+                        biome + " lumbermill template is at " + plan.origin().getY() + ", expected " + expectedOrigin);
             }
             helper.succeed();
         } finally {

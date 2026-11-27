@@ -276,7 +276,13 @@ public final class VillageLumbermillStructurePlacer {
             if (profile == null) {
                 return;
             }
-            BlockPos origin = anchor.atY(profile.placementY());
+            // Vanilla village pieces meet their street one block above the path,
+            // which runs on the ground. Templates differ in which layer that
+            // jigsaw is on, so derive the template height from it. A template
+            // without one has its ground on layer 0.
+            int groundY = profile.placementY();
+            int entranceLayer = loaded.entrance() == null ? 1 : loaded.entrance().localPos().getY();
+            BlockPos origin = anchor.atY(groundY + 1 - entranceLayer);
             footprint = loaded.template().getBoundingBox(settings, origin);
             LumbermillEntrance entrance = findTemplateEntrance(loaded, origin,
                     candidate.rotation(), footprint, bellPos);
@@ -286,7 +292,7 @@ public final class VillageLumbermillStructurePlacer {
                     bellPos.getX() - entrance.pathStart().getX(),
                     bellPos.getZ() - entrance.pathStart().getZ());
             sites.add(new LumbermillSite(loaded, anchor, footprint,
-                    profile.placementY(), profile.roughness(), candidate.rotation(), 0,
+                    origin.getY(), groundY, profile.roughness(), candidate.rotation(), 0,
                     entrance, facesVillage));
         }
 
@@ -319,7 +325,8 @@ public final class VillageLumbermillStructurePlacer {
             BlockPos origin = site.anchor().atY(site.placementY());
             LumbermillEntrance entrance = site.entrance();
             return new PlannedLumbermill(site.loaded().template(), origin, site.rotation(),
-                    site.footprint(), site.loaded().location(), entrance.pathStart(), entrance.direction());
+                    site.footprint(), site.loaded().location(), entrance.pathStart(), entrance.direction(),
+                    site.groundY());
         }
     }
 
@@ -420,10 +427,10 @@ public final class VillageLumbermillStructurePlacer {
         builder.step(() -> {
             VillageEntityRelocation.relocateFromBuilding(level, List.of(box));
             levelTerrain(level, box.minX(), box.minZ(), box.getXSpan(), box.getZSpan(),
-                    origin.getY(), biomeType);
+                    plan.groundY(), biomeType);
         });
         builder.step(() -> clearAbove(level, box.minX(), box.minZ(), box.getXSpan(), box.getZSpan(),
-                origin.getY(), plan.template().getSize().getY()));
+                plan.groundY(), origin.getY() - plan.groundY() + plan.template().getSize().getY()));
         StructurePlaceSettings settings = placementSettings(plan.rotation())
                 .setIgnoreEntities(false)
                 .addProcessor(JigsawReplacementProcessor.INSTANCE);
@@ -451,7 +458,8 @@ public final class VillageLumbermillStructurePlacer {
      * template rotation has been applied.
      */
     private static void correctEntranceStairFacing(ServerLevel level, PlannedLumbermill plan) {
-        BlockPos stairPos = plan.pathStart().relative(plan.entranceDirection().getOpposite());
+        // The stair sits on the building's side of the path start, one block up.
+        BlockPos stairPos = plan.pathStart().above().relative(plan.entranceDirection().getOpposite());
         BlockState state = level.getBlockState(stairPos);
         if (!(state.getBlock() instanceof StairBlock)
                 || !state.hasProperty(StairBlock.FACING)) {
@@ -667,7 +675,8 @@ public final class VillageLumbermillStructurePlacer {
             Direction direction = authored.facing() != null
                     ? rotation.rotate(authored.facing())
                     : facingOutward(jigsawPos, footprint);
-            return new LumbermillEntrance(jigsawPos.relative(direction), direction);
+            // The entrance jigsaw sits one block above the path it joins.
+            return new LumbermillEntrance(jigsawPos.relative(direction).below(), direction);
         }
 
         int centerX = (footprint.minX() + footprint.maxX()) / 2;
@@ -884,7 +893,7 @@ public final class VillageLumbermillStructurePlacer {
     public record PlannedLumbermill(StructureTemplate template, BlockPos origin,
                                     Rotation rotation, BoundingBox placementBox,
                                     ResourceLocation templateLocation, BlockPos pathStart,
-                                    Direction entranceDirection) {
+                                    Direction entranceDirection, int groundY) {
         public BoundingBox reservationBox() {
             return new BoundingBox(placementBox.minX() - 2, Integer.MIN_VALUE / 2,
                     placementBox.minZ() - 2, placementBox.maxX() + 2,
@@ -906,11 +915,11 @@ public final class VillageLumbermillStructurePlacer {
     }
 
     private record LumbermillSite(LoadedTemplate loaded, BlockPos anchor, BoundingBox footprint,
-                                  int placementY, int roughness, Rotation rotation,
+                                  int placementY, int groundY, int roughness, Rotation rotation,
                                   int treeDensityScore, LumbermillEntrance entrance,
                                   boolean facesVillage) {
         private LumbermillSite withTreeDensityScore(int score) {
-            return new LumbermillSite(loaded, anchor, footprint, placementY, roughness,
+            return new LumbermillSite(loaded, anchor, footprint, placementY, groundY, roughness,
                     rotation, score, entrance, facesVillage);
         }
     }
