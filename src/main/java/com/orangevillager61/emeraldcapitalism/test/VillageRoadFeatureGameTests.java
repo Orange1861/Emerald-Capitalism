@@ -57,7 +57,7 @@ public final class VillageRoadFeatureGameTests {
             VillageRoadPathGenerator.PreparedVillageRoads roads = generator.prepareStreetArea(level,
                     BoundingBox.fromCorners(streetMin, streetMax));
             VillageRoadPathGenerator.PlannedPath path = generator.planLumbermillConnection(VillageTerrain.live(level),
-                    helper.absolutePos(new BlockPos(1, LOW_SURFACE_Y + 1, ROUTE_Z)),
+                    helper.absolutePos(new BlockPos(1, LOW_SURFACE_Y, ROUTE_Z)),
                     helper.absolutePos(new BlockPos(STREET_MIN_X, HIGH_SURFACE_Y, ROUTE_Z)),
                     List.of(), "PLAINS", Direction.EAST, roads, null);
             helper.assertTrue(path != null, "connector over a cliff and a channel was not planned");
@@ -70,7 +70,7 @@ public final class VillageRoadFeatureGameTests {
             while (!snapshot.captureStep(level, 64)) {
                 // Capture every chunk now; the pipeline spreads this over ticks.
             }
-            BlockPos start = helper.absolutePos(new BlockPos(1, LOW_SURFACE_Y + 1, ROUTE_Z));
+            BlockPos start = helper.absolutePos(new BlockPos(1, LOW_SURFACE_Y, ROUTE_Z));
             BlockPos hint = helper.absolutePos(new BlockPos(STREET_MIN_X, HIGH_SURFACE_Y, ROUTE_Z));
             VillageRoadPathGenerator.PlannedPath fromSnapshot = java.util.concurrent.CompletableFuture
                     .supplyAsync(() -> generator.planLumbermillConnection(snapshot, start, hint,
@@ -119,7 +119,7 @@ public final class VillageRoadFeatureGameTests {
 
             // A later connector walks over the existing stairs and deck and never repaves them.
             VillageRoadPathGenerator.PlannedPath second = generator.planLumbermillConnection(VillageTerrain.live(level),
-                    helper.absolutePos(new BlockPos(1, LOW_SURFACE_Y + 1, ROUTE_Z)),
+                    helper.absolutePos(new BlockPos(1, LOW_SURFACE_Y, ROUTE_Z)),
                     helper.absolutePos(new BlockPos(STREET_MIN_X, HIGH_SURFACE_Y, ROUTE_Z)),
                     List.of(), "PLAINS", Direction.EAST, roads, null);
             helper.assertTrue(second != null, "a second connector could not cross the first one's stairs and deck");
@@ -227,7 +227,7 @@ public final class VillageRoadFeatureGameTests {
                     BoundingBox.fromCorners(helper.absolutePos(new BlockPos(STREET_MIN_X, HIGH_SURFACE_Y, 0)),
                             helper.absolutePos(new BlockPos(STREET_MAX_X, HIGH_SURFACE_Y, 19))));
             VillageRoadPathGenerator.PlannedPath path = generator.planLumbermillConnection(VillageTerrain.live(level),
-                    helper.absolutePos(new BlockPos(1, LOW_SURFACE_Y + 1, ROUTE_Z)),
+                    helper.absolutePos(new BlockPos(1, LOW_SURFACE_Y, ROUTE_Z)),
                     helper.absolutePos(new BlockPos(STREET_MIN_X, HIGH_SURFACE_Y, ROUTE_Z)),
                     List.of(), "DESERT", Direction.EAST, roads, null);
             helper.assertTrue(path != null, "desert connector to a smooth sandstone street was not planned");
@@ -342,7 +342,7 @@ public final class VillageRoadFeatureGameTests {
                     BoundingBox.fromCorners(helper.absolutePos(new BlockPos(STREET_MIN_X, highY, 0)),
                             helper.absolutePos(new BlockPos(STREET_MAX_X, highY, 19))));
             VillageRoadPathGenerator.PlannedPath path = generator.planLumbermillConnection(VillageTerrain.live(level),
-                    helper.absolutePos(new BlockPos(1, lowY + 1, ROUTE_Z)),
+                    helper.absolutePos(new BlockPos(1, lowY, ROUTE_Z)),
                     helper.absolutePos(new BlockPos(STREET_MIN_X, highY, ROUTE_Z)),
                     List.of(), "PLAINS", Direction.EAST, roads, null);
             helper.assertTrue(path != null, "connector from a door facing a five-block bank was not planned");
@@ -405,6 +405,49 @@ public final class VillageRoadFeatureGameTests {
                 assertBlock(helper, riseX - 2, streetY, z, Blocks.AIR, "air above the level entrance row");
                 assertBlock(helper, riseX, streetY, z, Blocks.DIRT_PATH, "road above the rise");
                 assertBlock(helper, riseX, streetY + 1, z, Blocks.AIR, "no step on top of the road");
+            }
+            helper.succeed();
+        } finally {
+            releaseChunks(level, forcedChunks);
+        }
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_road_features")
+    public static void lumbermillRoadMeetsADoorThatIsNotAtTerrainHeight(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        List<int[]> forcedChunks = forceChunks(level, helper.absolutePos(BlockPos.ZERO));
+        try {
+            // A lumbermill is levelled to its footprint's median height, so the
+            // ground just past its door can be a block lower or higher. The road
+            // must still start at the door's height and step from there.
+            buildTerrain(helper, Integer.MIN_VALUE, Integer.MAX_VALUE, Integer.MIN_VALUE);
+            VillageRoadPathGenerator generator = new VillageRoadPathGenerator();
+            VillageRoadPathGenerator.PreparedVillageRoads roads = generator.prepareStreetArea(level,
+                    BoundingBox.fromCorners(helper.absolutePos(new BlockPos(STREET_MIN_X, HIGH_SURFACE_Y, 0)),
+                            helper.absolutePos(new BlockPos(STREET_MAX_X, HIGH_SURFACE_Y, 19))));
+            int raisedZ = 14;
+            int sunkenZ = 4;
+            for (int[] door : new int[][] {{raisedZ, HIGH_SURFACE_Y + 1}, {sunkenZ, HIGH_SURFACE_Y - 1}}) {
+                VillageRoadPathGenerator.PlannedPath path = generator.planLumbermillConnection(
+                        VillageTerrain.live(level),
+                        helper.absolutePos(new BlockPos(1, door[1], door[0])),
+                        helper.absolutePos(new BlockPos(STREET_MIN_X, HIGH_SURFACE_Y, door[0])),
+                        List.of(), "PLAINS", Direction.EAST, roads, null);
+                helper.assertTrue(path != null, "connector from a door at y=" + door[1] + " was not planned");
+                generator.place(level, path);
+            }
+
+            for (int z = raisedZ - 1; z <= raisedZ + 1; z++) {
+                assertBlock(helper, 1, HIGH_SURFACE_Y + 1, z, Blocks.DIRT_PATH, "road at the raised door");
+                BlockState stair = level.getBlockState(helper.absolutePos(new BlockPos(2, HIGH_SURFACE_Y + 1, z)));
+                helper.assertTrue(stair.is(ECAPBlocks.DIRT_PATH_STAIRS.get())
+                        && stair.getValue(StairBlock.FACING) == Direction.WEST,
+                        "step down from the raised door at z=" + z + " is " + stair);
+            }
+            for (int z = sunkenZ - 1; z <= sunkenZ + 1; z++) {
+                assertStair(helper, 1, HIGH_SURFACE_Y, z);
+                assertBlock(helper, 1, HIGH_SURFACE_Y - 1, z, Blocks.DIRT, "dirt below the sunken door stair");
+                assertBlock(helper, 1, HIGH_SURFACE_Y + 1, z, Blocks.AIR, "headroom at the sunken door");
             }
             helper.succeed();
         } finally {
