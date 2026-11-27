@@ -25,6 +25,7 @@ import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.ai.behavior.Behavior;
@@ -39,6 +40,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.pathfinder.PathComputationType;
 import net.minecraft.world.phys.Vec3;
@@ -96,6 +98,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
     private static final int CLOSE_ENOUGH = 1;
     private static final long JOURNEY_TIMEOUT_TICKS = 600L;
     private static final int HAND_BREAK_TICKS_PER_HARDNESS = 30;
+    private static final int HIT_SOUND_INTERVAL_TICKS = 4;
     private static final int NAVIGATION_RETRY_INTERVAL_TICKS = 10;
     private static final int JOB_SITE_SEARCH_RETRY_INTERVAL_TICKS = 100;
     private static final int BANK_LOOKUP_INTERVAL_TICKS = 20;
@@ -425,6 +428,9 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
         breakTicks++;
         int requiredBreakTicks = handBreakTicks(level, target, state);
         updateBreakingProgress(level, villager, target, requiredBreakTicks);
+        if ((breakTicks - 1) % HIT_SOUND_INTERVAL_TICKS == 0) {
+            playHitSound(level, villager, target, state);
+        }
         if (breakTicks >= requiredBreakTicks) {
             breakTicks = 0;
             clearBreakingProgress(level, villager);
@@ -915,13 +921,21 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
         lastBreakingStage = -1;
     }
 
+    /**
+     * The knock a player hears while mining, with the volume and pitch of the vanilla client. The
+     * client plays it only for its own player, so the server plays it for a villager.
+     */
+    private static void playHitSound(ServerLevel level, Villager villager, BlockPos pos, BlockState state) {
+        SoundType sound = state.getSoundType(level, pos, villager);
+        level.playSound(null, pos, sound.getHitSound(), SoundSource.BLOCKS,
+                (sound.getVolume() + 1.0F) / 8.0F, sound.getPitch() * 0.5F);
+    }
+
     private int breakBlockAndCollect(ServerLevel level, Villager villager, BlockPos pos, BlockState state) {
         List<ItemStack> drops = Block.getDrops(state, level, pos, null, villager, ItemStack.EMPTY);
+        // destroyBlock sends the break sound and debris, as for a player; sending it again doubles both.
         if (level.destroyBlock(pos, false, villager)) {
-            int collectedLogs = collectDrops(level, villager, drops);
-            // Vanilla clients read event 2001 as the block's break sound plus its debris particles.
-            level.levelEvent(2001, pos, Block.getId(state));
-            return collectedLogs;
+            return collectDrops(level, villager, drops);
         }
         return 0;
     }
