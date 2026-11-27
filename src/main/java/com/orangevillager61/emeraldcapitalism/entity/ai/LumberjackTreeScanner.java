@@ -14,10 +14,12 @@ import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.BaseTorchBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import org.jetbrains.annotations.Nullable;
@@ -295,6 +297,11 @@ final class LumberjackTreeScanner {
             return null;
         }
 
+        // A torch on the trunk marks a tree to keep. The plains village center tree generates with
+        // one on each side, and a player can keep any other tree the same way.
+        if (logs.stream().anyMatch(pos -> hasAttachedTorch(level, pos))) {
+            return null;
+        }
         BlockPos base = logs.stream()
                 .filter(pos -> {
                     BlockPos below = pos.below();
@@ -321,6 +328,24 @@ final class LumberjackTreeScanner {
                 .thenComparingLong(pos -> pos.getX())
                 .thenComparingLong(pos -> pos.getZ()));
         return new TreeSnapshot(orderedLogs, leaves, base.immutable(), sapling);
+    }
+
+    /** True for a wall torch hung on this log, or a torch standing on top of it. */
+    private boolean hasAttachedTorch(ServerLevel level, BlockPos log) {
+        BlockState above = getLoadedBlockState(level, log.above());
+        if (above != null && above.getBlock() instanceof BaseTorchBlock
+                && !above.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
+            return true;
+        }
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            BlockState beside = getLoadedBlockState(level, log.relative(side));
+            if (beside != null && beside.getBlock() instanceof BaseTorchBlock
+                    && beside.hasProperty(BlockStateProperties.HORIZONTAL_FACING)
+                    && beside.getValue(BlockStateProperties.HORIZONTAL_FACING) == side) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

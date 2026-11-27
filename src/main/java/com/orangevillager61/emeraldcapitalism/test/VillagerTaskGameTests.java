@@ -178,6 +178,8 @@ public final class VillagerTaskGameTests {
             int walking = seen.indexOf(VillagerTask.WALKING_TO_TREE);
             int chopping = seen.indexOf(VillagerTask.CHOPPING_TREE);
             helper.assertTrue(walking >= 0 && chopping > walking, "tasks seen so far: " + seen);
+            // A lumberjack left alive goes on to fell the trees of neighbouring tests.
+            lumberjack.discard();
         });
     }
 
