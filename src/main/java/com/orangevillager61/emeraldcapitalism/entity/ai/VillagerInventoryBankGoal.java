@@ -15,9 +15,11 @@ import com.orangevillager61.emeraldcapitalism.util.BankEmployeeLookup;
 import com.orangevillager61.emeraldcapitalism.util.EmeraldConsolidationUtils;
 import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
 import com.orangevillager61.emeraldcapitalism.util.VillagerInventoryPolicy;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
 import com.orangevillager61.emeraldcapitalism.world.bank.BankAccountData;
 import com.orangevillager61.emeraldcapitalism.world.bank.BankTargets;
 import com.orangevillager61.emeraldcapitalism.world.forestry.CharcoalProductionPolicy;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.ItemTags;
@@ -31,7 +33,7 @@ import net.minecraft.world.item.Items;
 import java.util.EnumSet;
 
 /** Sends villagers to their village bank for one staggered daily delivery or a full-inventory cleanup. */
-public final class VillagerInventoryBankGoal extends Goal {
+public final class VillagerInventoryBankGoal extends Goal implements VillagerTaskSource {
 
     public static final int GOAL_PRIORITY = 3;
     private static final long DAY_LENGTH_TICKS = 24_000L;
@@ -64,6 +66,11 @@ public final class VillagerInventoryBankGoal extends Goal {
     public VillagerInventoryBankGoal(Villager villager) {
         this.villager = villager;
         setFlags(EnumSet.of(Flag.MOVE));
+    }
+
+    @Override
+    public VillagerTask currentTask(AbstractVillager worker) {
+        return VillagerTask.VISITING_BANK;
     }
 
     @Override

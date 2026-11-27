@@ -3,13 +3,17 @@ package com.orangevillager61.emeraldcapitalism.behavior;
 import com.orangevillager61.emeraldcapitalism.EmeraldCapitalism;
 import com.orangevillager61.emeraldcapitalism.attachments.EmeraldCapitalismAttachments;
 import com.orangevillager61.emeraldcapitalism.attachments.VillagerStatsAttachment;
+import com.orangevillager61.emeraldcapitalism.entity.ai.ActiveVillagerTasks;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestHandle;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestManager;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestSpec;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestSubmission;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestTerminationReason;
+import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerTaskSource;
 import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
 import com.orangevillager61.emeraldcapitalism.util.VillagerFoodSelection;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.level.ServerLevel;
@@ -31,7 +35,7 @@ import java.util.Optional;
 import org.jetbrains.annotations.Nullable;
 
 /** Brain behavior that lets starving adult villagers seek nearby food donors. */
-public class BegForFoodBehavior extends Behavior<Villager> {
+public class BegForFoodBehavior extends Behavior<Villager> implements VillagerTaskSource {
 
     private static final int MAX_ITEMS_TO_SHARE = 5;
 
@@ -78,6 +82,11 @@ public class BegForFoodBehavior extends Behavior<Villager> {
     }
 
     @Override
+    public VillagerTask currentTask(AbstractVillager worker) {
+        return VillagerTask.ASKING_FOR_FOOD;
+    }
+
+    @Override
     // @Nonnull annotations align with ParametersAreNonnullByDefault on the base Behavior methods.
     protected boolean checkExtraStartConditions(@Nonnull ServerLevel level, @Nonnull Villager villager) {
         if (VillagerBreedingSessions.shouldYieldCustomWork(villager)) {
@@ -113,6 +122,7 @@ public class BegForFoodBehavior extends Behavior<Villager> {
 
     @Override
     protected void start(@Nonnull ServerLevel level, @Nonnull Villager villager, long gameTime) {
+        ActiveVillagerTasks.begin(villager, this);
         VillagerStatsAttachment stats = villager.getData(EmeraldCapitalismAttachments.VILLAGER_STATS);
         stats.setBegTime(0);
         Villager donorVillager = resolveDonor(level, stats);
@@ -178,6 +188,7 @@ public class BegForFoodBehavior extends Behavior<Villager> {
 
     @Override
     protected void stop(@Nonnull ServerLevel level, @Nonnull Villager villager, long gameTime) {
+        ActiveVillagerTasks.end(villager, this);
         VillagerStatsAttachment stats = villager.getData(EmeraldCapitalismAttachments.VILLAGER_STATS);
         stats.resetBeggingState();
         MovementRequestTerminationReason terminalReason = lookTargetDonor != null

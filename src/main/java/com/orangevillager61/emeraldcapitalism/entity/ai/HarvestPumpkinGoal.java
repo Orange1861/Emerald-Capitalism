@@ -4,6 +4,8 @@ import com.orangevillager61.emeraldcapitalism.EmeraldCapitalism;
 import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
 import com.orangevillager61.emeraldcapitalism.util.PerformanceTimingCounters;
 import com.orangevillager61.emeraldcapitalism.util.LoadedChunkComposition;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -29,7 +31,7 @@ import java.util.Map;
  * Lets farmers harvest pumpkins that are demonstrably part of a pumpkin plant.
  * Loose decorative pumpkins are never selected.
  */
-public class HarvestPumpkinGoal extends Goal {
+public class HarvestPumpkinGoal extends Goal implements VillagerTaskSource {
 
     private static final int SEARCH_RANGE = 16;
     private static final int VERTICAL_SEARCH_RANGE = 4;
@@ -63,6 +65,11 @@ public class HarvestPumpkinGoal extends Goal {
     public HarvestPumpkinGoal(Villager villager) {
         this.villager = villager;
         setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK));
+    }
+
+    @Override
+    public VillagerTask currentTask(AbstractVillager worker) {
+        return VillagerTask.HARVESTING_PUMPKINS;
     }
 
     @Override

@@ -6,8 +6,10 @@ import com.orangevillager61.emeraldcapitalism.block.entity.BankBlockEntity;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
 import com.orangevillager61.emeraldcapitalism.util.BankEmployeeLookup;
 import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.ai.goal.Goal;
@@ -26,7 +28,7 @@ import javax.annotation.Nullable;
 import java.util.EnumSet;
 
 /** Makes a mayor collect wood from the bank and rebuild one missing village door during the day. */
-public final class MayorDoorRepairGoal extends Goal {
+public final class MayorDoorRepairGoal extends Goal implements VillagerTaskSource {
 
     /** Matches the priority used by ordinary farmland repair work. */
     public static final int GOAL_PRIORITY = 4;
@@ -73,6 +75,15 @@ public final class MayorDoorRepairGoal extends Goal {
     public MayorDoorRepairGoal(Villager villager) {
         this.villager = villager;
         this.setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK));
+    }
+
+    @Override
+    public VillagerTask currentTask(AbstractVillager worker) {
+        if (stage == null) {
+            return null;
+        }
+        return stage == Stage.BANK
+                ? VillagerTask.FETCHING_DOOR_SUPPLIES : VillagerTask.REPAIRING_DOOR;
     }
 
     @Override

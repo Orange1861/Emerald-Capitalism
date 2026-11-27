@@ -1,6 +1,7 @@
 package com.orangevillager61.emeraldcapitalism.attachments;
 
 import com.orangevillager61.emeraldcapitalism.EmeraldCapitalism;
+import com.orangevillager61.emeraldcapitalism.entity.ai.ActiveVillagerTasks;
 import com.mojang.serialization.Codec;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -29,6 +30,13 @@ public class EmeraldCapitalismAttachments {
             ATTACHMENT_TYPES.register("lumberjack_production", () ->
                     AttachmentType.builder(LumberjackProductionAttachment::new)
                             .serialize(LumberjackProductionAttachment.CODEC)
+                            .build()
+            );
+
+    /** Running Brain behaviors that name their task; never saved. */
+    public static final Supplier<AttachmentType<ActiveVillagerTasks>> ACTIVE_VILLAGER_TASKS =
+            ATTACHMENT_TYPES.register("active_villager_tasks", () ->
+                    AttachmentType.builder(() -> new ActiveVillagerTasks())
                             .build()
             );
 

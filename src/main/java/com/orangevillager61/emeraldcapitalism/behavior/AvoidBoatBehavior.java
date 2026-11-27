@@ -1,7 +1,11 @@
 package com.orangevillager61.emeraldcapitalism.behavior;
 
 import com.orangevillager61.emeraldcapitalism.Config;
+import com.orangevillager61.emeraldcapitalism.entity.ai.ActiveVillagerTasks;
+import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerTaskSource;
 import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.ai.behavior.Behavior;
@@ -30,7 +34,7 @@ import org.jetbrains.annotations.Nullable;
  * collision checks alone; vanilla's own fallback route covers an unreachable
  * one, and a fresh pick replaces it within ten ticks.</p>
  */
-public class AvoidBoatBehavior extends Behavior<Villager> {
+public class AvoidBoatBehavior extends Behavior<Villager> implements VillagerTaskSource {
 
     private static final double BOAT_DETECTION_RANGE = 8.0D;
     private static final double MIN_SAFE_DISTANCE = 4.5D;
@@ -67,6 +71,11 @@ public class AvoidBoatBehavior extends Behavior<Villager> {
     }
 
     @Override
+    public VillagerTask currentTask(AbstractVillager worker) {
+        return VillagerTask.AVOIDING_BOAT;
+    }
+
+    @Override
     protected boolean checkExtraStartConditions(@Nonnull ServerLevel level, @Nonnull Villager villager) {
         if (!Config.enableBoatAvoidance || VillagerBreedingSessions.shouldYieldCustomWork(villager)) {
             return false;
@@ -77,6 +86,7 @@ public class AvoidBoatBehavior extends Behavior<Villager> {
 
     @Override
     protected void start(@Nonnull ServerLevel level, @Nonnull Villager villager, long gameTime) {
+        ActiveVillagerTasks.begin(villager, this);
         nextRepickTick = gameTime;
         publishEscape(villager, gameTime);
     }
@@ -88,6 +98,7 @@ public class AvoidBoatBehavior extends Behavior<Villager> {
 
     @Override
     protected void stop(@Nonnull ServerLevel level, @Nonnull Villager villager, long gameTime) {
+        ActiveVillagerTasks.end(villager, this);
         intent.release(villager);
     }
 

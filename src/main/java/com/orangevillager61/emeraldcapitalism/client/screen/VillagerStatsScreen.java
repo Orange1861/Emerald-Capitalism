@@ -2,6 +2,7 @@ package com.orangevillager61.emeraldcapitalism.client.screen;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.orangevillager61.emeraldcapitalism.EmeraldCapitalism;
+import com.orangevillager61.emeraldcapitalism.client.presentation.VillagerTaskPresentation;
 import com.orangevillager61.emeraldcapitalism.menu.VillagerStatsMenu;
 import com.orangevillager61.emeraldcapitalism.client.presentation.VillageStatsPresentation;
 import net.minecraft.client.gui.GuiGraphics;
@@ -121,6 +122,8 @@ public class VillagerStatsScreen extends AbstractContainerScreen<VillagerStatsMe
             guiGraphics.drawString(this.font, "Opinion of You: Unavailable", statsX, statsY + 18,
                     0x606060, false);
         }
+
+        renderCurrentTask(guiGraphics, statsX, statsY + 36);
     }
 
     private void renderHealthTab(GuiGraphics guiGraphics, int x, int y) {
@@ -219,6 +222,25 @@ public class VillagerStatsScreen extends AbstractContainerScreen<VillagerStatsMe
         guiGraphics.drawString(this.font, label, x, y, 0x404040, false);
         guiGraphics.drawString(this.font, this.menu.getFirstName(),
                 x + this.font.width(label) + 6, y, 0x404040, false);
+    }
+
+    private void renderCurrentTask(GuiGraphics guiGraphics, int x, int y) {
+        String label = "Task:";
+        guiGraphics.drawString(this.font, label, x, y, 0x404040, false);
+        VillagerTaskPresentation.Row row = VillagerTaskPresentation.row(this.menu.getCurrentTask());
+        int valueX = x + this.font.width(label) + 6;
+        int valueWidth = this.leftPos + this.imageWidth - STATS_X_OFFSET - valueX;
+        int color = switch (row.style()) {
+            case NEGATIVE -> 0xCC3333;
+            case WARNING -> 0x8A5A00;
+            case POSITIVE -> 0x2E7D32;
+            case NEUTRAL, INFRASTRUCTURE -> 0x404040;
+        };
+        int lineY = y;
+        for (var line : this.font.split(Component.literal(row.text()), valueWidth)) {
+            guiGraphics.drawString(this.font, line, valueX, lineY, color, false);
+            lineY += this.font.lineHeight;
+        }
     }
 
     private void renderIllness(GuiGraphics guiGraphics, int x, int y) {

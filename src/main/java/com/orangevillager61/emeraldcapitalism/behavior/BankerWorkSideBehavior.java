@@ -2,8 +2,12 @@ package com.orangevillager61.emeraldcapitalism.behavior;
 
 import com.orangevillager61.emeraldcapitalism.block.BankBlock;
 import com.orangevillager61.emeraldcapitalism.block.entity.BankBlockEntity;
+import com.orangevillager61.emeraldcapitalism.entity.ai.ActiveVillagerTasks;
+import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerTaskSource;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
 import com.orangevillager61.emeraldcapitalism.util.BankEmployeeLookup;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.ai.behavior.Behavior;
@@ -35,7 +39,7 @@ import java.util.Map;
  * <p>Hours: the banker's schedule ({@link BankerSchedule}) keeps the WORK activity all day, so the
  * banker holds the work side through the bell hours and the idle hours too.
  */
-public final class BankerWorkSideBehavior extends Behavior<Villager> {
+public final class BankerWorkSideBehavior extends Behavior<Villager> implements VillagerTaskSource {
 
     /** Ahead of vanilla's WORK-package {@code SetWalkTargetFromBlockMemory} (priority 2). */
     public static final int PRIORITY = 1;
@@ -63,6 +67,15 @@ public final class BankerWorkSideBehavior extends Behavior<Villager> {
     }
 
     @Override
+    public VillagerTask currentTask(AbstractVillager worker) {
+        if (bank == null || !(worker instanceof Villager villager)) {
+            return null;
+        }
+        return isAtWorkPosition(bank, villager)
+                ? VillagerTask.TENDING_BANK : VillagerTask.WALKING_TO_BANK_COUNTER;
+    }
+
+    @Override
     protected boolean checkExtraStartConditions(@Nonnull ServerLevel level, @Nonnull Villager villager) {
         long gameTime = level.getGameTime();
         if (gameTime < nextStartTick || !isEligible(villager)) {
@@ -79,6 +92,7 @@ public final class BankerWorkSideBehavior extends Behavior<Villager> {
 
     @Override
     protected void start(@Nonnull ServerLevel level, @Nonnull Villager villager, long gameTime) {
+        ActiveVillagerTasks.begin(villager, this);
         failed = false;
         nextValidationTick = gameTime + REVALIDATE_INTERVAL_TICKS;
         nextRepairTick = Long.MIN_VALUE;
@@ -134,6 +148,7 @@ public final class BankerWorkSideBehavior extends Behavior<Villager> {
 
     @Override
     protected void stop(@Nonnull ServerLevel level, @Nonnull Villager villager, long gameTime) {
+        ActiveVillagerTasks.end(villager, this);
         intent.release(villager);
         bank = null;
         failed = false;

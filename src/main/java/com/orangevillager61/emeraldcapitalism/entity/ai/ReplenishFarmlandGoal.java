@@ -1,10 +1,12 @@
 package com.orangevillager61.emeraldcapitalism.entity.ai;
 
 import com.orangevillager61.emeraldcapitalism.Config;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageWorkCell;
 import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.server.level.ServerLevel;
@@ -30,7 +32,7 @@ import java.util.Map;
  * instead of direct navigation, so it cooperates with the villager's
  * brain-driven AI rather than conflicting with it.</p>
  */
-public class ReplenishFarmlandGoal extends Goal {
+public class ReplenishFarmlandGoal extends Goal implements VillagerTaskSource {
 
     private static final double MAX_RANGE = 32.0;
     private static final double ARRIVAL_DISTANCE_SQ = 2.25; // 1.5 blocks
@@ -57,6 +59,11 @@ public class ReplenishFarmlandGoal extends Goal {
     public ReplenishFarmlandGoal(Villager villager) {
         this.villager = villager;
         this.setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK));
+    }
+
+    @Override
+    public VillagerTask currentTask(AbstractVillager worker) {
+        return VillagerTask.REPAIRING_FARMLAND;
     }
 
     @Override

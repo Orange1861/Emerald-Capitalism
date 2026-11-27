@@ -3,8 +3,10 @@ package com.orangevillager61.emeraldcapitalism.entity.ai;
 import com.orangevillager61.emeraldcapitalism.EmeraldCapitalism;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
 import com.orangevillager61.emeraldcapitalism.util.PerformanceTimingCounters;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -18,7 +20,7 @@ import java.util.EnumSet;
 import java.util.UUID;
 
 /** Makes a village Mayor accompany the live player standing as governor candidate. */
-public final class MayorFollowGovernorCandidateGoal extends Goal {
+public final class MayorFollowGovernorCandidateGoal extends Goal implements VillagerTaskSource {
 
     /** Election-time escort must preempt ordinary villager work and wandering. */
     public static final int GOAL_PRIORITY = 1;
@@ -57,6 +59,11 @@ public final class MayorFollowGovernorCandidateGoal extends Goal {
         this.mayor = mayor;
         this.candidateOverride = candidateOverride;
         setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK));
+    }
+
+    @Override
+    public VillagerTask currentTask(AbstractVillager worker) {
+        return VillagerTask.FOLLOWING_CANDIDATE;
     }
 
     @Override

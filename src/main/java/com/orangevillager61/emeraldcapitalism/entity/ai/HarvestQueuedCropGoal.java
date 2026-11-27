@@ -1,10 +1,12 @@
 package com.orangevillager61.emeraldcapitalism.entity.ai;
 
 import com.orangevillager61.emeraldcapitalism.EmeraldCapitalism;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageWorkCell;
 import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
+import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.ItemTags;
@@ -29,7 +31,7 @@ import java.util.Map;
  * village work-cell lease. Vanilla HarvestFarmland remains responsible for its
  * ordinary local crop discovery and behavior.
  */
-public final class HarvestQueuedCropGoal extends Goal {
+public final class HarvestQueuedCropGoal extends Goal implements VillagerTaskSource {
 
     public static final int GOAL_PRIORITY = 4;
     private static final double MAX_RANGE = 32.0D;
@@ -57,6 +59,11 @@ public final class HarvestQueuedCropGoal extends Goal {
     public HarvestQueuedCropGoal(Villager villager) {
         this.villager = villager;
         setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK));
+    }
+
+    @Override
+    public VillagerTask currentTask(AbstractVillager worker) {
+        return VillagerTask.HARVESTING_CROPS;
     }
 
     @Override
