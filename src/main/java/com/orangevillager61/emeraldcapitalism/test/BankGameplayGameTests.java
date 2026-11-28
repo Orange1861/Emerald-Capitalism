@@ -243,6 +243,61 @@ public final class BankGameplayGameTests {
         });
     }
 
+    @GameTest(template = "empty_20x3x20", batch = "ecap_job_seeker_delivery_real_goal", timeoutTicks = 800)
+    public static void jobSeekerClaimsWorkstationBeforeVisitingBank(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        level.setDayTime(8_000L);
+        fillFloor(helper, 20, 20);
+        // The bank and the workstation lie in opposite directions from the villager.
+        setupMarketBankAt(helper, Items.BREAD, 15, 18, new BlockPos(2, 1, 10));
+        BlockPos composterPos = new BlockPos(16, 1, 10);
+        helper.setBlock(composterPos, Blocks.COMPOSTER);
+        Villager villager = helper.spawn(EntityType.VILLAGER, 9, 1, 10);
+        villager.getInventory().setItem(0, new ItemStack(Items.BREAD, 38));
+        BankAccountData.get(level).openAccount(villager.getUUID());
+        villager.getBrain().setMemory(MemoryModuleType.POTENTIAL_JOB_SITE,
+                GlobalPos.of(level.dimension(), helper.absolutePos(composterPos)));
+        var tradeEntry = villager.goalSelector.getAvailableGoals().stream()
+                .filter(entry -> entry.getGoal() instanceof VillagerInventoryBankGoal)
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("spawned villager has no bank delivery goal"));
+
+        helper.onEachTick(() -> helper.assertFalse(tradeEntry.isRunning()
+                        && villager.getBrain().hasMemoryValue(MemoryModuleType.POTENTIAL_JOB_SITE),
+                "bank visit ran while the villager was walking to a workstation"));
+        helper.succeedWhen(() -> {
+            helper.assertValueEqual(villager.getVillagerData().getProfession(), VillagerProfession.FARMER,
+                    "job seeker did not claim the composter");
+            helper.assertValueEqual(countItem(villager, Items.BREAD), 30,
+                    "bank delivery did not follow the job claim");
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20")
+    public static void bankVisitYieldsToANewWorkstationAndResumes(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        level.setDayTime(8_000L);
+        setupBreadBank(helper, 15);
+        Villager villager = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 4, 1, 1);
+        villager.getInventory().setItem(0, new ItemStack(Items.BREAD, 38));
+        BankAccountData.get(level).openAccount(villager.getUUID());
+
+        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(villager);
+        helper.assertTrue(goal.canUse(), "overstocked villager did not find its daily bank delivery");
+        goal.start();
+        helper.assertTrue(goal.canContinueToUse(), "bank visit did not start");
+
+        villager.getBrain().setMemory(MemoryModuleType.POTENTIAL_JOB_SITE,
+                GlobalPos.of(level.dimension(), helper.absolutePos(new BlockPos(10, 1, 1))));
+        helper.assertFalse(goal.canContinueToUse(), "bank visit continued after a workstation appeared");
+        goal.stop();
+        helper.assertFalse(goal.canUse(), "bank visit restarted while a workstation was waiting");
+
+        villager.getBrain().eraseMemory(MemoryModuleType.POTENTIAL_JOB_SITE);
+        helper.assertTrue(goal.canUse(), "interrupted daily bank visit was lost for the day");
+        helper.succeed();
+    }
+
     @GameTest(template = "empty_20x3x20", batch = "ecap_villager_daily_delivery_real_goal", timeoutTicks = 200)
     public static void villagerDailyBankDeliveryRunsThroughRealGoalSelector(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
