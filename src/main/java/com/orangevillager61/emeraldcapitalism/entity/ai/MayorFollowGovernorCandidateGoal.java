@@ -238,6 +238,7 @@ public final class MayorFollowGovernorCandidateGoal extends Goal implements Vill
             // and retries are rate-limited by time/distance.
             Path admissionPath = PerformanceTimingCounters.measurePathPlan(
                     PerformanceTimingCounters.Operation.MOVEMENT_HELPER_PATH_PLAN_ATTEMPT,
+                    () -> "helper/MayorFollowGovernorCandidateGoal",
                     () -> mayor.getNavigation().createPath(
                             candidate.blockPosition(), PATH_NODE_MALUS));
             if (admissionPath != null) {

@@ -1,8 +1,11 @@
 package com.orangevillager61.emeraldcapitalism.util;
 
+import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -94,7 +97,12 @@ public final class PerformanceTimingCounters {
         }
     }
 
+    /** Bounds the per-task counters; each one keeps its own timing samples. */
+    static final int MAX_PATH_TASKS = 64;
+    static final String OTHER_PATH_TASKS = "other";
+
     private static final Map<Operation, Counter> COUNTERS = new EnumMap<>(Operation.class);
+    private static final Map<String, Counter> PATH_TASKS = new ConcurrentHashMap<>();
     private static final AtomicInteger EVENT_COUNTING_SCOPES = new AtomicInteger();
     private static volatile boolean detailedTimingEnabled =
             Boolean.getBoolean("emeraldcapitalism.performanceTiming");
@@ -123,16 +131,74 @@ public final class PerformanceTimingCounters {
     }
 
     /**
-     * Times a path computation and, when event counting is enabled without
-     * detailed timing, still counts the invocation. This keeps helper and
-     * vanilla createPath calls visible in the same opt-in run.
+     * Times a path computation under both its operation and the task that asked for it. With
+     * event counting enabled without detailed timing, it still counts the invocation. This keeps
+     * helper and vanilla createPath calls visible in the same opt-in run.
+     *
+     * @param task names the asking task; evaluated only when timing or counting is on
      */
-    public static <T> T measurePathPlan(Operation operation, Supplier<T> action) {
-        if (detailedTimingEnabled) {
-            return measure(operation, action);
+    public static <T> T measurePathPlan(Operation operation, Supplier<String> task, Supplier<T> action) {
+        boolean timed = detailedTimingEnabled;
+        if (!timed && !isEventCountingEnabled()) {
+            return action.get();
         }
-        recordEvent(operation);
-        return action.get();
+        // Named before the clock starts, so naming the task is not charged to the path.
+        Counter taskCounter = pathTaskCounter(task.get());
+        long started = timed ? System.nanoTime() : 0L;
+        try {
+            return action.get();
+        } finally {
+            long elapsed = timed ? Math.max(0L, System.nanoTime() - started) : 0L;
+            COUNTERS.get(operation).record(elapsed);
+            taskCounter.record(elapsed);
+        }
+    }
+
+    private static Counter pathTaskCounter(String task) {
+        Counter existing = PATH_TASKS.get(task);
+        if (existing != null) {
+            return existing;
+        }
+        String key = PATH_TASKS.size() < MAX_PATH_TASKS ? task : OTHER_PATH_TASKS;
+        return PATH_TASKS.computeIfAbsent(key, ignored -> new Counter());
+    }
+
+    /** "Class.method" of the nearest caller outside this class and {@code helper}. */
+    public static String callerOutside(Class<?> helper) {
+        String own = PerformanceTimingCounters.class.getName();
+        String skipped = helper.getName();
+        return StackWalker.getInstance().walk(frames -> frames
+                .filter(frame -> !frame.getClassName().equals(own)
+                        && !frame.getClassName().equals(skipped))
+                .findFirst()
+                .map(frame -> frame.getClassName().substring(frame.getClassName().lastIndexOf('.') + 1)
+                        + "." + sourceMethodName(frame.getMethodName()))
+                .orElse("unknown"));
+    }
+
+    /** A lambda is reported under the method it was written in. */
+    static String sourceMethodName(String methodName) {
+        if (!methodName.startsWith("lambda$")) {
+            return methodName;
+        }
+        int end = methodName.indexOf('$', "lambda$".length());
+        return methodName.substring("lambda$".length(), end < 0 ? methodName.length() : end);
+    }
+
+    public static Map<String, Snapshot> pathTaskSnapshot() {
+        Map<String, Snapshot> result = new java.util.HashMap<>();
+        PATH_TASKS.forEach((task, counter) -> result.put(task, counter.snapshot()));
+        return Map.copyOf(result);
+    }
+
+    /** One line per path-planning task, the most expensive first. */
+    public static List<String> formatPathTasks() {
+        return pathTaskSnapshot().entrySet().stream()
+                .sorted(Comparator.<Map.Entry<String, Snapshot>>comparingLong(
+                                entry -> entry.getValue().totalNanos()).reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .map(entry -> format(entry.getKey(), entry.getValue()))
+                .toList();
     }
 
     public static void measure(Operation operation, Runnable action) {
@@ -202,31 +268,26 @@ public final class PerformanceTimingCounters {
     public static String formatSnapshot() {
         StringBuilder result = new StringBuilder();
         for (Operation operation : Operation.values()) {
-            Snapshot snapshot = COUNTERS.get(operation).snapshot();
             if (result.length() > 0) {
                 result.append(' ');
             }
-            result.append(operation.name().toLowerCase(Locale.ROOT))
-                    .append("{calls=").append(snapshot.calls())
-                    .append(",totalMs=")
-                    .append(String.format(Locale.ROOT, "%.3f", snapshot.totalNanos() / 1_000_000.0D))
-                    .append(",avgMs=")
-                    .append(String.format(Locale.ROOT, "%.3f", snapshot.averageMillis()))
-                    .append(",p50Ms=")
-                    .append(String.format(Locale.ROOT, "%.3f", snapshot.p50Millis()))
-                    .append(",p95Ms=")
-                    .append(String.format(Locale.ROOT, "%.3f", snapshot.p95Millis()))
-                    .append(",p99Ms=")
-                    .append(String.format(Locale.ROOT, "%.3f", snapshot.p99Millis()))
-                    .append(",maxMs=")
-                    .append(String.format(Locale.ROOT, "%.3f", snapshot.maximumMillis()))
-                    .append('}');
+            result.append(format(operation.name().toLowerCase(Locale.ROOT),
+                    COUNTERS.get(operation).snapshot()));
         }
         return result.toString();
     }
 
+    private static String format(String name, Snapshot snapshot) {
+        return String.format(Locale.ROOT,
+                "%s{calls=%d,totalMs=%.3f,avgMs=%.3f,p50Ms=%.3f,p95Ms=%.3f,p99Ms=%.3f,maxMs=%.3f}",
+                name, snapshot.calls(), snapshot.totalNanos() / 1_000_000.0D,
+                snapshot.averageMillis(), snapshot.p50Millis(), snapshot.p95Millis(),
+                snapshot.p99Millis(), snapshot.maximumMillis());
+    }
+
     public static void clear() {
         COUNTERS.values().forEach(Counter::clear);
+        PATH_TASKS.clear();
     }
 
     /** Records a bounded state transition that has no useful duration. */

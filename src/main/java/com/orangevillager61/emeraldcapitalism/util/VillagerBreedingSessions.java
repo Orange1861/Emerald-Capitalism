@@ -262,6 +262,7 @@ public final class VillagerBreedingSessions {
     private static boolean canReach(Villager villager, BlockPos pos, Holder<PoiType> poiType) {
         Path path = PerformanceTimingCounters.measurePathPlan(
                 PerformanceTimingCounters.Operation.MOVEMENT_HELPER_PATH_PLAN_ATTEMPT,
+                () -> "helper/VillagerBreedingSessions",
                 () -> villager.getNavigation().createPath(pos, poiType.value().validRange()));
         if (path != null) {
             PerformanceTimingCounters.recordEvent(

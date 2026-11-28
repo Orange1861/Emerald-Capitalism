@@ -112,6 +112,8 @@ public class EmeraldCapitalism {
     public void onServerStopping(ServerStoppingEvent event) {
         clearServerSessionStateForShutdown();
         LOGGER.info("[ECAP][Performance] {}", PerformanceTimingCounters.formatSnapshot());
+        PerformanceTimingCounters.formatPathTasks()
+                .forEach(line -> LOGGER.info("[ECAP][Performance][PathTask] {}", line));
     }
 
     /** The production shutdown boundary, exposed for an integration lifecycle check. */
