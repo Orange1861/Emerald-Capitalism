@@ -92,6 +92,12 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         if (!inventoryFull && !dailyCheckAvailable) {
             return false;
         }
+        // A lumberjack taken to a distant bank cannot path back to its tree, so the daily visit
+        // waits. A full inventory goes at once: cutting has already stopped. No cooldown, so the
+        // gap between two trees is enough to start the visit.
+        if (!inventoryFull && LumberjackTreeClaims.holdsTree(level, villager.getUUID())) {
+            return false;
+        }
 
         bank = BankEmployeeLookup.findContainingVillageBank(level, villager);
         if (bank == null || !bank.isVillagerDeliveriesEnabled() || !isDeliveryModeEnabled()) {

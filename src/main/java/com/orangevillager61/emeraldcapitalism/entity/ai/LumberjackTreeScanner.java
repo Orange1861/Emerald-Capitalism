@@ -389,7 +389,10 @@ final class LumberjackTreeScanner {
                         && Math.abs(pos.getZ() - anchor.getZ()) <= horizontalRadius);
     }
 
-    /** Face-connected logs from the seed. A lumbermill's own logs are never part of a tree. */
+    /**
+     * Logs connected to the seed by a face, or by an edge or corner to a branch of the same log.
+     * A lumbermill's own logs are never part of a tree.
+     */
     private Set<BlockPos> connectedTreeLogs(ServerLevel level, VillageRegistryData registry, BlockPos seed) {
         Set<BlockPos> found = new HashSet<>();
         ArrayDeque<BlockPos> queue = new ArrayDeque<>();
@@ -401,19 +404,44 @@ final class LumberjackTreeScanner {
 
         while (!queue.isEmpty() && found.size() < MAX_LOGS) {
             BlockPos current = queue.removeFirst();
-            for (Direction direction : Direction.values()) {
-                BlockPos next = current.relative(direction);
-                BlockState nextState = getLoadedBlockState(level, next);
-                if (nextState != null && nextState.is(BlockTags.LOGS) && !registry.isLumbermillLog(next)
-                        && found.add(next.immutable())) {
-                    queue.addLast(next.immutable());
-                    if (found.size() >= MAX_LOGS) {
-                        break;
+            BlockState currentState = getLoadedBlockState(level, current);
+            for (int dx = -1; dx <= 1 && found.size() < MAX_LOGS; dx++) {
+                for (int dy = -1; dy <= 1 && found.size() < MAX_LOGS; dy++) {
+                    for (int dz = -1; dz <= 1 && found.size() < MAX_LOGS; dz++) {
+                        BlockPos next = current.offset(dx, dy, dz);
+                        if (found.contains(next)) {
+                            continue;
+                        }
+                        BlockState nextState = getLoadedBlockState(level, next);
+                        if (nextState == null || !nextState.is(BlockTags.LOGS)
+                                || registry.isLumbermillLog(next)) {
+                            continue;
+                        }
+                        boolean sharesFace = Math.abs(dx) + Math.abs(dy) + Math.abs(dz) == 1;
+                        if (!sharesFace && (currentState == null || !nextState.is(currentState.getBlock())
+                                || standsOnGround(level, next, nextState.getBlock()))) {
+                            continue;
+                        }
+                        found.add(next);
+                        queue.addLast(next);
                     }
                 }
             }
         }
         return found;
+    }
+
+    /**
+     * True if the column of this log reaches down to solid ground, which makes a diagonal
+     * neighbour another trunk and not a branch. An unloaded block counts as ground.
+     */
+    private boolean standsOnGround(ServerLevel level, BlockPos log, Block block) {
+        BlockPos.MutableBlockPos below = log.mutable().move(Direction.DOWN);
+        BlockState state = getLoadedBlockState(level, below);
+        for (int depth = 0; depth < MAX_LOGS && state != null && state.is(block); depth++) {
+            state = getLoadedBlockState(level, below.move(Direction.DOWN));
+        }
+        return state == null || state.isFaceSturdy(level, below, Direction.UP);
     }
 
     private Set<BlockPos> connectedCanopy(ServerLevel level, Set<BlockPos> seeds,

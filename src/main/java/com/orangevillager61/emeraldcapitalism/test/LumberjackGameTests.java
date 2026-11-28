@@ -12,6 +12,7 @@ import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import com.orangevillager61.emeraldcapitalism.world.village.VillagerPOIRecord;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -28,6 +29,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.AABB;
@@ -145,6 +147,51 @@ public final class LumberjackGameTests {
             // planted base block above proves exactly one lumberjack replanted.
             helper.assertTrue(count(first, Items.OAK_SAPLING) + count(second, Items.OAK_SAPLING) >= 1,
                     "a sapling should have been used on the tree base");
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = BATCH, timeoutTicks = 2_200)
+    public static void lumberjackCutsABranchAttachedOnlyAtACorner(GameTestHelper helper) {
+        prepareWork(helper);
+        buildTree(helper, TREE_BASE, 3);
+        BlockPos branch = TREE_BASE.offset(1, 3, -1);
+        helper.setBlock(branch, Blocks.OAK_LOG.defaultBlockState());
+        helper.setBlock(branch.above(), Blocks.OAK_LEAVES.defaultBlockState());
+        Villager lumberjack = lumberjack(helper, 15, 1, 3);
+        lumberjack.getInventory().addItem(new ItemStack(Items.OAK_SAPLING));
+        BlockPos base = helper.absolutePos(TREE_BASE);
+
+        helper.succeedWhen(() -> {
+            helper.assertTrue(helper.getLevel().getBlockState(base).is(Blocks.OAK_SAPLING),
+                    "the tree was not felled and replanted");
+            helper.assertTrue(!helper.getBlockState(branch).is(Blocks.OAK_LOG),
+                    "the diagonal branch log was left standing");
+            helper.assertTrue(count(lumberjack, Items.OAK_LOG) >= 4,
+                    "the trunk and branch logs did not all reach the inventory");
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = BATCH, timeoutTicks = 2_200)
+    public static void aTrunkStandingDiagonallyBesideATreeIsNotPartOfIt(GameTestHelper helper) {
+        prepareWork(helper);
+        buildTree(helper, TREE_BASE, 3);
+        BlockPos neighbour = TREE_BASE.offset(1, 0, 1);
+        for (int height = 0; height < 3; height++) {
+            helper.setBlock(neighbour.above(height), Blocks.OAK_LOG.defaultBlockState());
+        }
+        // The torch keeps the neighbour; were the two read as one tree, neither would be cut.
+        helper.setBlock(neighbour.above().east(), Blocks.WALL_TORCH.defaultBlockState()
+                .setValue(WallTorchBlock.FACING, Direction.EAST));
+        lumberjack(helper, 15, 1, 3).getInventory().addItem(new ItemStack(Items.OAK_SAPLING));
+        BlockPos base = helper.absolutePos(TREE_BASE);
+
+        helper.succeedWhen(() -> {
+            helper.assertTrue(helper.getLevel().getBlockState(base).is(Blocks.OAK_SAPLING),
+                    "the unmarked tree was not felled");
+            for (int height = 0; height < 3; height++) {
+                helper.assertTrue(helper.getBlockState(neighbour.above(height)).is(Blocks.OAK_LOG),
+                        "the diagonal neighbour was cut");
+            }
         });
     }
 
