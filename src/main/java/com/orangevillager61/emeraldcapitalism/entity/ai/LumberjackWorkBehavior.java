@@ -940,7 +940,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
         }
         clearBreakingProgress(level, villager);
         LumberjackTerritory territory = LumberjackTerritory.of(level, villager);
-        for (BlockPos leafPos : tree.leaves()) {
+        for (BlockPos leafPos : LumberjackCanopy.leavesOf(level, tree.leaves(), tree.logs())) {
             BlockState leafState = getLoadedBlockState(level, leafPos);
             if (leafState != null && leafState.is(BlockTags.LEAVES) && territory.allows(leafPos)) {
                 List<ItemStack> drops = Block.getDrops(leafState, level, leafPos, null, villager, ItemStack.EMPTY);
