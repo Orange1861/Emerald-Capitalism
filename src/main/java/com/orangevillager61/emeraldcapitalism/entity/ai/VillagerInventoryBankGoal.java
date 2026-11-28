@@ -24,6 +24,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.item.Item;
@@ -79,6 +80,7 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
                 || villager.isBaby()
                 || villager.isSleeping()
                 || villager.isTrading()
+                || isSeekingWorkstation()
                 || VillagerBreedingSessions.shouldYieldCustomWork(villager)
                 || level.getGameTime() < nextActionTick) {
             return false;
@@ -161,6 +163,7 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
                 && attempts < MAX_ATTEMPTS
                 && !villager.isSleeping()
                 && !villager.isTrading()
+                && !isSeekingWorkstation()
                 && !VillagerBreedingSessions.shouldYieldCustomWork(villager)
                 && !bank.isRemoved()
                 && bank.isVillagerDeliveriesEnabled()
@@ -224,6 +227,10 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
     public void stop() {
         movement.cancel(villager, terminationReason == null
                 ? MovementRequestTerminationReason.ABANDONED : terminationReason);
+        if (!finished && isSeekingWorkstation()) {
+            // A visit cut short by a job search is still owed today.
+            lastDailyCheckDay = -1L;
+        }
         if (finished && villager.level() instanceof ServerLevel level
                 && nextActionTick < level.getGameTime()) {
             nextActionTick = level.getGameTime() + FAILURE_COOLDOWN;
@@ -627,6 +634,14 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
             }
         }
         return true;
+    }
+
+    /**
+     * Vanilla rewrites {@code WALK_TARGET} every tick while a villager heads for a potential
+     * job site, so a bank visit running alongside it turns the villager back and forth.
+     */
+    private boolean isSeekingWorkstation() {
+        return villager.getBrain().hasMemoryValue(MemoryModuleType.POTENTIAL_JOB_SITE);
     }
 
     private boolean moveToBank() {
