@@ -57,6 +57,7 @@ public final class LumberjackGameTests {
     private static final String PRODUCTION_BATCH = "ecap_lumberjack_production";
     private static final long WORK_DAY_TIME = 2_500L;
     private static final BlockPos SAWMILL = new BlockPos(15, 1, 1);
+    private static final BlockPos SECOND_SAWMILL = new BlockPos(13, 1, 1);
     private static final BlockPos TREE_BASE = new BlockPos(15, 1, 18);
 
     private LumberjackGameTests() {
@@ -130,7 +131,7 @@ public final class LumberjackGameTests {
         prepareWork(helper);
         buildTree(helper, TREE_BASE, 3);
         Villager first = lumberjack(helper, 15, 1, 3);
-        Villager second = lumberjack(helper, 14, 1, 3);
+        Villager second = secondLumberjack(helper, 14, 1, 3);
         first.getInventory().addItem(new ItemStack(Items.OAK_SAPLING));
         second.getInventory().addItem(new ItemStack(Items.OAK_SAPLING));
         BlockPos base = helper.absolutePos(TREE_BASE);
@@ -465,7 +466,7 @@ public final class LumberjackGameTests {
         Village village = village(helper);
         placeFurnace(helper, village, new BlockPos(13, 1, 3));
         Villager first = lumberjack(helper, 15, 1, 3);
-        Villager second = lumberjack(helper, 14, 1, 3);
+        Villager second = secondLumberjack(helper, 14, 1, 3);
         for (Villager worker : List.of(first, second)) {
             village.record().addMember(member(worker, helper.getLevel()));
             worker.getInventory().addItem(new ItemStack(Items.OAK_LOG, 8));
@@ -735,6 +736,18 @@ public final class LumberjackGameTests {
         lumberjack.refreshBrain(level);
         lumberjack.getBrain().setMemory(MemoryModuleType.JOB_SITE,
                 GlobalPos.of(level.dimension(), helper.absolutePos(SAWMILL)));
+        return lumberjack;
+    }
+
+    /**
+     * A lumberjack with its own sawmill. Vanilla takes the job site from one of two villagers that
+     * share it, and without one a villager never starts work.
+     */
+    private static Villager secondLumberjack(GameTestHelper helper, int x, int y, int z) {
+        helper.setBlock(SECOND_SAWMILL, ECAPBlocks.SAWMILL.get().defaultBlockState());
+        Villager lumberjack = lumberjack(helper, x, y, z);
+        lumberjack.getBrain().setMemory(MemoryModuleType.JOB_SITE,
+                GlobalPos.of(helper.getLevel().dimension(), helper.absolutePos(SECOND_SAWMILL)));
         return lumberjack;
     }
 
