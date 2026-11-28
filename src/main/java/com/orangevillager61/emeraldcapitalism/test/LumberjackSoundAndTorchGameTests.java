@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
-/** Natural-AI tests for the lumberjack's mining sound and torch-marked trees. */
+/** Natural-AI tests for the lumberjack's mining sound, torch-marked trees and shared canopies. */
 @GameTestHolder("emeraldcapitalism")
 @PrefixGameTestTemplate(false)
 public final class LumberjackSoundAndTorchGameTests {
@@ -98,6 +98,57 @@ public final class LumberjackSoundAndTorchGameTests {
                     "hit sound volume");
             helper.assertValueEqual(knock.getOriginalPitch(), wood.getPitch() * 0.5F, "hit sound pitch");
             // A lumberjack left alive goes on to fell the trees of neighbouring tests.
+            lumberjack.discard();
+        });
+    }
+
+    /** Felling one of two trees with joined crowns leaves the other its own leaves. */
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_shared_canopy", timeoutTicks = 1_200)
+    public static void fellingATreeLeavesItsNeighboursCanopy(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        level.setDayTime(2_500L);
+        level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING).set(true, level.getServer());
+        for (int x = 0; x < 20; x++) {
+            for (int z = 0; z < 20; z++) {
+                helper.setBlock(new BlockPos(x, 0, z), Blocks.DIRT);
+            }
+        }
+        BlockPos sawmill = new BlockPos(15, 1, 1);
+        helper.setBlock(sawmill, ECAPBlocks.SAWMILL.get());
+        BlockPos felled = new BlockPos(14, 1, 18);
+        BlockPos neighbour = felled.east(4);
+        buildTree(helper, felled);
+        buildTree(helper, neighbour);
+        BlockPos bridge = felled.above(2).east(2);
+        helper.setBlock(bridge, Blocks.OAK_LEAVES);
+        // The torch decides which of the two is felled.
+        helper.setBlock(neighbour.above().north(), Blocks.WALL_TORCH.defaultBlockState()
+                .setValue(WallTorchBlock.FACING, Direction.NORTH));
+
+        Villager lumberjack = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 12, 1, 4);
+        lumberjack.setVillagerData(lumberjack.getVillagerData()
+                .setProfession(ECAPVillagerProfessions.LUMBERJACK.get()));
+        lumberjack.setVillagerXp(1);
+        lumberjack.refreshBrain(level);
+        lumberjack.getBrain().setMemory(MemoryModuleType.JOB_SITE,
+                GlobalPos.of(level.dimension(), helper.absolutePos(sawmill)));
+
+        BlockPos felledTop = felled.above(2);
+        BlockPos neighbourTop = neighbour.above(2);
+        helper.succeedWhen(() -> {
+            // The last log is replaced by air or a sapling once the whole tree is finished.
+            helper.assertFalse(level.getBlockState(helper.absolutePos(felledTop.west()))
+                    .is(Blocks.OAK_LEAVES), "the felled tree still has its outer leaves");
+            for (BlockPos own : List.of(felledTop.above(), felledTop.east(), felledTop.north(),
+                    felledTop.south())) {
+                helper.assertFalse(level.getBlockState(helper.absolutePos(own)).is(Blocks.OAK_LEAVES),
+                        "a leaf of the felled tree was left at " + own);
+            }
+            for (BlockPos kept : List.of(bridge, neighbourTop.above(), neighbourTop.west(),
+                    neighbourTop.east(), neighbourTop.north(), neighbourTop.south())) {
+                helper.assertTrue(level.getBlockState(helper.absolutePos(kept)).is(Blocks.OAK_LEAVES),
+                        "the neighbouring tree lost its leaf at " + kept);
+            }
             lumberjack.discard();
         });
     }
