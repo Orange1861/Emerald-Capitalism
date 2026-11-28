@@ -58,6 +58,9 @@ public final class LumberjackGameTests {
      */
     private static final String BATCH = "ecap_lumberjack_brain";
     private static final String PRODUCTION_BATCH = "ecap_lumberjack_production";
+    /** Run alone: a neighbouring test's lumberjack must not claim these trees. */
+    private static final String SURROUNDED_BATCH = "ecap_lumberjack_surrounded_tree";
+    private static final String HIGH_BRANCH_BATCH = "ecap_lumberjack_high_branch";
     private static final long WORK_DAY_TIME = 2_500L;
     private static final BlockPos SAWMILL = new BlockPos(15, 1, 1);
     private static final BlockPos SECOND_SAWMILL = new BlockPos(13, 1, 1);
@@ -169,6 +172,53 @@ public final class LumberjackGameTests {
                     "the diagonal branch log was left standing");
             helper.assertTrue(count(lumberjack, Items.OAK_LOG) >= 4,
                     "the trunk and branch logs did not all reach the inventory");
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = SURROUNDED_BATCH, timeoutTicks = 1_800)
+    public static void lumberjackStandsWhereTheNextLogIsInReach(GameTestHelper helper) {
+        prepareWork(helper);
+        buildTree(helper, TREE_BASE, 3);
+        // Glass at head height leaves no room to stand beside the trunk, only two blocks out,
+        // where stopping one block short puts the second log out of reach.
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx != 0 || dz != 0) {
+                    helper.setBlock(TREE_BASE.offset(dx, 1, dz), Blocks.GLASS.defaultBlockState());
+                }
+            }
+        }
+        lumberjack(helper, 15, 1, 3);
+
+        helper.succeedWhen(() -> {
+            for (int height = 0; height < 3; height++) {
+                helper.assertFalse(helper.getLevel()
+                                .getBlockState(helper.absolutePos(TREE_BASE.above(height))).is(Blocks.OAK_LOG),
+                        "log " + height + " is still standing");
+            }
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = HIGH_BRANCH_BATCH, timeoutTicks = 1_800)
+    public static void lumberjackWalksUnderAHighBranchToCutIt(GameTestHelper helper) {
+        prepareWork(helper);
+        BlockPos base = new BlockPos(10, 1, 18);
+        buildTree(helper, base, 6);
+        // A branch climbing away from the trunk under leaves: nothing to stand on at its height,
+        // and its end is too far to the side to cut from beside the trunk.
+        List<BlockPos> branch = List.of(base.offset(1, 6, 0), base.offset(2, 7, 0),
+                base.offset(3, 8, 0), base.offset(4, 9, 0), base.offset(5, 10, 0));
+        branch.forEach(log -> {
+            helper.setBlock(log, Blocks.OAK_LOG.defaultBlockState());
+            helper.setBlock(log.above(), Blocks.OAK_LEAVES.defaultBlockState());
+        });
+        lumberjack(helper, 10, 1, 3);
+
+        helper.succeedWhen(() -> {
+            for (BlockPos log : branch) {
+                helper.assertFalse(helper.getLevel().getBlockState(helper.absolutePos(log))
+                        .is(Blocks.OAK_LOG), "the branch log at " + log + " is still standing");
+            }
         });
     }
 
