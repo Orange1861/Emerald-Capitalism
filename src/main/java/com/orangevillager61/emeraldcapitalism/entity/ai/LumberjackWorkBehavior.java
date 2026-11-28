@@ -95,7 +95,12 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
     private static final double MAX_VERTICAL_REACH_ABOVE_HEAD = 10.0D;
     private static final float SPEED_MODIFIER = 0.6F;
     private static final float MAX_WORK_LOOK_PITCH = 90.0F;
-    private static final int CLOSE_ENOUGH = 1;
+    /** The walk ends only on the chosen block: a block short of it can be out of reach. */
+    private static final int CLOSE_ENOUGH = 0;
+    /** Bounds the standing-spot search; the reach rule rejects everything outside this box. */
+    private static final int WORK_SPOT_HORIZONTAL = 2;
+    private static final int WORK_SPOT_BELOW = 11;
+    private static final int WORK_SPOT_ABOVE = 1;
     private static final long JOURNEY_TIMEOUT_TICKS = 600L;
     private static final int HAND_BREAK_TICKS_PER_HARDNESS = 30;
     private static final int HIT_SOUND_INTERVAL_TICKS = 4;
@@ -448,21 +453,27 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
                 && !intent.ownsWalkTarget(villager);
     }
 
-    /** Shared journey handling for tree and furnace travel: one publish, then observe. */
+    /**
+     * Shared journey handling while the destination block is out of reach: one publish, then
+     * observe. Every journey that ends without reaching it counts as a failure, so no
+     * destination can be retried forever.
+     */
     private void travel(ServerLevel level, Villager villager, long gameTime, Runnable publish) {
-        switch (intent.observe(villager, gameTime)) {
+        BrainMovementIntent.Status status = intent.observe(villager, gameTime);
+        switch (status) {
             case MOVING -> {
             }
-            case UNREACHABLE, TIMED_OUT -> {
-                debug(villager, gameTime, "JOURNEY_FAILED");
+            case ARRIVED, ROUTE_ENDED, UNREACHABLE, TIMED_OUT -> {
+                debug(villager, gameTime, "JOURNEY_FAILED_" + status);
                 intent.release(villager);
                 navigationTarget = null;
+                jobSiteTarget = null;
                 navigationWatchdog.reset();
                 recordNavigationFailure(level, villager, gameTime);
             }
             default -> {
-                // Nothing published, arrived short of reach, or the route ended: publish again,
-                // but never more often than the retry interval.
+                // Nothing published, or the target was replaced: publish, but never more often
+                // than the retry interval.
                 if (gameTime >= nextNavigationRetryTick) {
                     if (intent.destination() != null) {
                         intent.release(villager);
@@ -517,6 +528,33 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
         return horizontalDistanceSq <= ARRIVAL_DISTANCE_SQ
                 && verticalGapAboveHead >= 0.0D
                 && verticalGapAboveHead <= MAX_VERTICAL_REACH_ABOVE_HEAD;
+    }
+
+    /**
+     * True when {@link #isWithinWorkReach} holds for the target wherever in the standing block
+     * the villager stops, so each horizontal offset is measured from the block's far side.
+     */
+    private static boolean reachesFromAnywhereIn(Villager villager, BlockPos standing, BlockPos target) {
+        double offsetX = Math.abs(standing.getX() - target.getX()) + 0.5D;
+        double offsetZ = Math.abs(standing.getZ() - target.getZ()) + 0.5D;
+        double horizontalDistanceSq = offsetX * offsetX + offsetZ * offsetZ;
+        double centerRise = target.getY() + 0.5D - standing.getY();
+        if (horizontalDistanceSq + centerRise * centerRise <= ARRIVAL_DISTANCE_SQ) {
+            return true;
+        }
+        double verticalGapAboveHead = target.getY() - (standing.getY() + villager.getBbHeight());
+        return horizontalDistanceSq <= ARRIVAL_DISTANCE_SQ
+                && verticalGapAboveHead >= 0.0D
+                && verticalGapAboveHead <= MAX_VERTICAL_REACH_ABOVE_HEAD;
+    }
+
+    @Nullable
+    private static BlockPos findWorkSpot(ServerLevel level, Villager villager, BlockPos target,
+                                         String caller) {
+        return VillagerNavigationTargets.findStandingSpotWithinReach(villager,
+                "LumberjackWorkBehavior." + caller, target, WORK_SPOT_HORIZONTAL, WORK_SPOT_BELOW, WORK_SPOT_ABOVE,
+                standing -> reachesFromAnywhereIn(villager, standing, target)
+                        && isPathfindable(level, standing));
     }
 
     // ------------------------------------------------------------------ eligibility
@@ -688,15 +726,15 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
         if (isWithinWorkReach(villager, candidate.base())) {
             return villager.blockPosition().immutable();
         }
-        BlockPos approach = VillagerNavigationTargets.findReachableTargetOrFallback(
-                villager, candidate.base(), 2, position -> isPathfindable(level, position));
+        BlockPos approach = findWorkSpot(level, villager, candidate.base(),
+                "findReachableTreeApproach");
         if (approach != null) {
             return approach;
         }
         int maxIndex = Math.min(candidate.logs().size(), MAX_UPPER_TRUNK_APPROACHES + 1);
         for (int index = 1; index < maxIndex; index++) {
-            approach = VillagerNavigationTargets.findReachableTargetOrFallback(
-                    villager, candidate.logs().get(index), 2, position -> isPathfindable(level, position));
+            approach = findWorkSpot(level, villager, candidate.logs().get(index),
+                    "findReachableTreeApproach");
             if (approach != null) {
                 return approach;
             }
@@ -756,9 +794,9 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
             return;
         }
         if (navigationTarget == null) {
-            navigationTarget = VillagerNavigationTargets.findReachableTargetOrFallback(
-                    villager, target, 2, candidate -> isPathfindable(level, candidate));
+            navigationTarget = findWorkSpot(level, villager, target, "moveToCurrentTarget");
             if (navigationTarget == null) {
+                debug(villager, gameTime, "NO_STANDING_SPOT");
                 recordNavigationFailure(level, villager, gameTime);
                 return;
             }
@@ -841,7 +879,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
         if (gameTime < nextJobSiteReturnAttemptTick) {
             return false;
         }
-        jobSiteTarget = VillagerNavigationTargets.findReachableTargetOrFallback(villager, jobSite, 2);
+        jobSiteTarget = findWorkSpot(level, villager, jobSite, "prepareJobSiteReturn");
         nextJobSiteReturnAttemptTick = gameTime + JOB_SITE_SEARCH_RETRY_INTERVAL_TICKS;
         if (jobSiteTarget == null) {
             // A stale or obstructed job site must not stop the lumberjack scanning from here.
@@ -864,7 +902,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
         }
         travel(level, villager, gameTime, () -> {
             if (jobSiteTarget == null) {
-                jobSiteTarget = VillagerNavigationTargets.findReachableTargetOrFallback(villager, jobSite, 2);
+                jobSiteTarget = findWorkSpot(level, villager, jobSite, "tickReturnToJobSite");
             }
             if (jobSiteTarget == null) {
                 outcome = Outcome.JOB_SITE_UNREACHABLE;
@@ -1207,7 +1245,8 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
 
     private void moveToFurnace(Villager villager, BlockPos furnacePos, long gameTime) {
         if (navigationTarget == null) {
-            navigationTarget = VillagerNavigationTargets.findReachableTargetOrFallback(villager, furnacePos, 2);
+            navigationTarget = findWorkSpot((ServerLevel) villager.level(), villager, furnacePos,
+                    "moveToFurnace");
             if (navigationTarget == null) {
                 recordNavigationFailure((ServerLevel) villager.level(), villager, gameTime);
                 return;

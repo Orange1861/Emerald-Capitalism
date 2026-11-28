@@ -13,6 +13,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
@@ -23,6 +24,7 @@ public final class VillagerNavigationTargets {
     private static final int MAX_SEARCH_RADIUS = 8;
     private static final int MAX_PATH_ATTEMPTS = 16;
     private static final double INTERACTION_RANGE_SQ = 2.25D;
+    private static final int MAX_REACH_CANDIDATES = 32;
 
     private VillagerNavigationTargets() {
     }
@@ -120,6 +122,51 @@ public final class VillagerNavigationTargets {
             }
         }
         return best;
+    }
+
+    /**
+     * Chooses where to stand to work on {@code target}: a clear, supported position in the box
+     * around it that passes {@code withinReach}, picked by one path query toward all of them.
+     * Without a complete route to any, returns the closest as a candidate for the walk sink to
+     * plan toward; callers must keep their normal arrival and failure checks. Null when the box
+     * holds no such position.
+     *
+     * @param task the asking method, as "Class.method", for path timing
+     */
+    @Nullable
+    public static BlockPos findStandingSpotWithinReach(Mob mob, String task, BlockPos target, int horizontal,
+                                                       int below, int above,
+                                                       Predicate<BlockPos> withinReach) {
+        List<BlockPos> candidates = new ArrayList<>();
+        for (BlockPos candidate : BlockPos.betweenClosed(target.offset(-horizontal, -below, -horizontal),
+                target.offset(horizontal, above, horizontal))) {
+            if (withinReach.test(candidate) && isValidStandingSpace(mob, candidate)) {
+                candidates.add(candidate.immutable());
+            }
+        }
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        BlockPos from = mob.blockPosition();
+        candidates.sort(Comparator.comparingDouble(
+                candidate -> candidate.distSqr(target) * 100.0D + candidate.distSqr(from)));
+        if (candidates.size() > MAX_REACH_CANDIDATES) {
+            candidates = candidates.subList(0, MAX_REACH_CANDIDATES);
+        }
+
+        LinkedHashSet<BlockPos> goals = new LinkedHashSet<>(candidates);
+        PathNavigation navigation = mob.getNavigation();
+        Path path = PerformanceTimingCounters.measurePathPlan(
+                PerformanceTimingCounters.Operation.MOVEMENT_HELPER_PATH_PLAN_ATTEMPT,
+                () -> "helper/" + task,
+                () -> navigation.createPath(goals, 0));
+        if (path == null) {
+            return candidates.get(0);
+        }
+        PerformanceTimingCounters.recordEvent(
+                PerformanceTimingCounters.Operation.MOVEMENT_HELPER_PATH_OBJECT_CREATED);
+        return path.canReach() && goals.contains(path.getTarget())
+                ? path.getTarget().immutable() : candidates.get(0);
     }
 
     /**
