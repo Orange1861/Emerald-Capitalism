@@ -56,6 +56,12 @@ public final class LumberjackTreeClaims {
         return true;
     }
 
+    /** True from the moment {@code owner} selects a tree until it finishes or gives it up. */
+    static boolean holdsTree(ServerLevel level, UUID owner) {
+        LevelClaims claims = CLAIMS.get(level);
+        return claims != null && claims.held.containsKey(owner);
+    }
+
     /** Prunes departed owners, then checks the logs. */
     static boolean isClaimedByOther(ServerLevel level, UUID owner, Collection<BlockPos> logs) {
         prune(level);
