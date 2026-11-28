@@ -41,6 +41,8 @@ final class LumberjackTreeScanner {
     static final int MAX_SEARCH_RANGE = 72;
     static final int SEARCH_RANGE_INCREMENT = 24;
     private static final int VERTICAL_SEARCH_RANGE = 16;
+    /** Height searched either side of a finished tree for the next one in its chunk. */
+    private static final int CHUNK_VERTICAL_RANGE = 8;
     private static final int HOME_PROTECTION_HORIZONTAL_RADIUS = 8;
     private static final int HOME_PROTECTION_VERTICAL_RADIUS = 6;
     private static final int JOB_SITE_PROTECTION_HORIZONTAL_RADIUS = 14;
@@ -156,6 +158,54 @@ final class LumberjackTreeScanner {
             candidates.sort(Comparator.comparingDouble(tree -> sortOrigin.distSqr(tree.base())));
         }
         return List.copyOf(candidates);
+    }
+
+    /**
+     * The trees of one chunk, nearest to {@code origin} first, found in a single pass. Sections
+     * without logs are skipped, and the pass stops early if this tick's scan budget runs out.
+     */
+    List<TreeSnapshot> findTreesInChunk(ServerLevel level, BlockPos origin) {
+        int minX = origin.getX() & ~15;
+        int minZ = origin.getZ() & ~15;
+        int minY = origin.getY() - CHUNK_VERTICAL_RANGE;
+        int maxY = origin.getY() + CHUNK_VERTICAL_RANGE;
+        LoadedChunkComposition composition = LoadedChunkComposition.find(
+                level, minX, minX + 15, minY, maxY, minZ, minZ + 15, this::isLumberjackLog);
+        if (composition.isEmpty()) {
+            return List.of();
+        }
+        LumberjackTreeClaims.prune(level);
+        Set<BlockPos> examined = new HashSet<>();
+        List<TreeSnapshot> found = new ArrayList<>();
+        BlockPos.MutableBlockPos candidate = new BlockPos.MutableBlockPos();
+        int budget = claimScanBudget(level, 16 * 16 * (CHUNK_VERTICAL_RANGE * 2 + 1));
+        for (int x = minX; x <= minX + 15; x++) {
+            for (int z = minZ; z <= minZ + 15; z++) {
+                for (int y = minY; y <= maxY; y++) {
+                    candidate.set(x, y, z);
+                    if (!composition.mayContain(candidate)) {
+                        continue;
+                    }
+                    if (budget-- <= 0) {
+                        return sortedByDistance(found, origin);
+                    }
+                    if (!isLumberjackLog(composition.getBlockStateIfLoaded(candidate))
+                            || examined.contains(candidate)) {
+                        continue;
+                    }
+                    TreeSnapshot tree = scanTree(level, candidate.immutable(), examined);
+                    if (tree != null) {
+                        found.add(tree);
+                    }
+                }
+            }
+        }
+        return sortedByDistance(found, origin);
+    }
+
+    private static List<TreeSnapshot> sortedByDistance(List<TreeSnapshot> trees, BlockPos origin) {
+        trees.sort(Comparator.comparingDouble(tree -> origin.distSqr(tree.base())));
+        return trees;
     }
 
     boolean isSearchComplete() {

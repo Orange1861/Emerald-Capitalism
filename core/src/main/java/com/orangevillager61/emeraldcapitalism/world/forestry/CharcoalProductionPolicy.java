@@ -13,8 +13,10 @@ public final class CharcoalProductionPolicy {
     public static final double MAX_SHARE = 0.80D;
     public static final double MAX_PENDING_QUOTA = 1_000_000.0D;
     public static final int MIN_CHARCOAL_BATCH_LOGS = 8;
-    /** A waiting lumberjack's quota stops growing at two batches. */
-    public static final double WAITING_QUOTA_CAP = 2.0D * MIN_CHARCOAL_BATCH_LOGS;
+    /** Harvesting never raises a quota above two batches. */
+    public static final double QUOTA_CAP = 2.0D * MIN_CHARCOAL_BATCH_LOGS;
+    /** Charcoal a lumberjack never sells, so the next batch has fuel. */
+    public static final int SPARE_CHARCOAL = 1;
 
     private static final double SHARE_SENSITIVITY = 0.20D;
     private static final double LOG_TWO = Math.log(2.0D);
@@ -40,7 +42,11 @@ public final class CharcoalProductionPolicy {
         return clamp(share, MIN_SHARE, MAX_SHARE);
     }
 
-    /** Adds newly harvested logs to the persistent whole-log conversion quota. */
+    /**
+     * Adds newly harvested logs to the persistent whole-log conversion quota, up to
+     * {@link #QUOTA_CAP}. Quota already above the cap is kept, not cut. Logs beyond the cap are
+     * ordinary logs.
+     */
     public static double accrueQuota(double pendingQuota, int newlyHarvestedLogs, double share) {
         double safeQuota = sanitizeQuota(pendingQuota);
         if (newlyHarvestedLogs <= 0) {
@@ -49,18 +55,19 @@ public final class CharcoalProductionPolicy {
 
         double safeShare = isFinite(share) ? clamp(share, MIN_SHARE, MAX_SHARE) : DEFAULT_SHARE;
         double accrued = safeQuota + newlyHarvestedLogs * safeShare;
-        return clampFinite(accrued, 0.0D, MAX_PENDING_QUOTA);
+        return Math.min(accrued, Math.max(safeQuota, QUOTA_CAP));
     }
 
     /**
-     * Like {@link #accrueQuota}, but while the lumberjack waits for a furnace the
-     * quota stops growing once it reaches two batches. Quota already above the cap
-     * is kept, not cut. Logs beyond the cap are ordinary logs.
+     * Owes {@code conversions} again after loaded logs were lost before smelting. Each counts in
+     * full: the market share applies only to newly harvested logs.
      */
-    public static double accrueQuotaWhileWaiting(double pendingQuota, int newlyHarvestedLogs, double share) {
+    public static double refundConversions(double pendingQuota, int conversions) {
         double safeQuota = sanitizeQuota(pendingQuota);
-        double accrued = accrueQuota(safeQuota, newlyHarvestedLogs, share);
-        return Math.min(accrued, Math.max(safeQuota, WAITING_QUOTA_CAP));
+        if (conversions <= 0) {
+            return safeQuota;
+        }
+        return clampFinite(safeQuota + conversions, 0.0D, MAX_PENDING_QUOTA);
     }
 
     /** Returns the number of complete log conversions currently owed. */
@@ -75,6 +82,18 @@ public final class CharcoalProductionPolicy {
     public static int readyBatchConversions(double pendingQuota, int availableLogs) {
         int conversions = wholeConversions(pendingQuota, availableLogs);
         return conversions >= MIN_CHARCOAL_BATCH_LOGS ? conversions : 0;
+    }
+
+    /**
+     * Logs withheld from sale for the next batch only: up to eight owed logs, plus one to burn
+     * as planks when there is no charcoal to fuel it.
+     */
+    public static int logsReservedForNextBatch(double pendingQuota, int heldLogs, int heldCharcoal) {
+        int nextBatch = Math.min(MIN_CHARCOAL_BATCH_LOGS, wholeConversions(pendingQuota, heldLogs));
+        if (nextBatch == 0) {
+            return 0;
+        }
+        return Math.min(heldLogs, heldCharcoal > 0 ? nextBatch : nextBatch + 1);
     }
 
     /** Whole logs that wooden planks can smelt: each plank burns for one and a half. */

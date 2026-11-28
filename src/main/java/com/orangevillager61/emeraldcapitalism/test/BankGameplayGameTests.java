@@ -1,6 +1,7 @@
 package com.orangevillager61.emeraldcapitalism.test;
 
 import com.mojang.authlib.GameProfile;
+import com.orangevillager61.emeraldcapitalism.attachments.EmeraldCapitalismAttachments;
 import com.orangevillager61.emeraldcapitalism.block.BankBlock;
 import com.orangevillager61.emeraldcapitalism.block.entity.BankBlockEntity;
 import com.orangevillager61.emeraldcapitalism.block.entity.EmeraldChestBlockEntity;
@@ -8,6 +9,9 @@ import com.orangevillager61.emeraldcapitalism.block.entity.EmeraldOreProcessorBl
 import com.orangevillager61.emeraldcapitalism.entity.EmeraldGolem;
 import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerBreadConversionGoal;
 import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerInventoryBankGoal;
+import com.orangevillager61.emeraldcapitalism.entity.ai.ActiveVillagerTasks;
+import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerTaskSource;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
 import com.orangevillager61.emeraldcapitalism.entity.ai.VaultGolemGoals;
 import com.orangevillager61.emeraldcapitalism.event.VillagerSpawnEvents;
 import com.orangevillager61.emeraldcapitalism.market.MarketItem;
@@ -277,6 +281,7 @@ public final class BankGameplayGameTests {
     public static void bankVisitYieldsToANewWorkstationAndResumes(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         level.setDayTime(8_000L);
+        fillFloor(helper, 20, 20);
         setupBreadBank(helper, 15);
         Villager villager = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 4, 1, 1);
         villager.getInventory().setItem(0, new ItemStack(Items.BREAD, 38));
@@ -389,7 +394,7 @@ public final class BankGameplayGameTests {
                         "the lumberjack has not started cutting");
                 // The next day's visit window, with something to deliver.
                 helper.getLevel().setDayTime(32_000L);
-                work.lumberjack().getInventory().addItem(new ItemStack(Items.STICK, 10));
+                work.lumberjack().getInventory().addItem(new ItemStack(Items.OAK_LOG, 64));
                 pending[0] = true;
             }
             boolean visiting = isRunning(work);
@@ -401,15 +406,42 @@ public final class BankGameplayGameTests {
     }
 
     @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_full_inventory", timeoutTicks = 1_800)
-    public static void aFullLumberjackVisitsTheBankWithItsTreeUnfinished(GameTestHelper helper) {
+    public static void aLumberjackThatRunsOutOfRoomVisitsTheBankAndThenFinishesItsTree(GameTestHelper helper) {
         LumberjackAtWork work = lumberjackBesideATallTree(helper);
         Villager lumberjack = work.lumberjack();
 
         boolean[] filled = {false};
+        boolean[] visited = {false};
         helper.succeedWhen(() -> {
             if (!filled[0]) {
                 helper.assertTrue(!helper.getBlockState(work.treeBase()).is(Blocks.OAK_LOG),
                         "the lumberjack has not started cutting");
+                // No slot is left for another log.
+                for (int slot = 0; slot < lumberjack.getInventory().getContainerSize(); slot++) {
+                    lumberjack.getInventory().setItem(slot, new ItemStack(Items.STICK, 64));
+                }
+                filled[0] = true;
+            }
+            visited[0] |= isRunning(work) && helper.getBlockState(work.treeTop()).is(Blocks.OAK_LOG);
+            helper.assertTrue(visited[0], "a full lumberjack did not leave for the bank");
+            helper.assertFalse(helper.getBlockState(work.treeTop()).is(Blocks.OAK_LOG),
+                    "the suspended tree was not finished after the visit");
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_full_with_room", timeoutTicks = 1_800)
+    public static void aLumberjackWithEverySlotUsedButRoomForLogsFinishesItsTreeFirst(GameTestHelper helper) {
+        LumberjackAtWork work = lumberjackBesideATallTree(helper);
+        Villager lumberjack = work.lumberjack();
+
+        boolean[] filled = {false};
+        // Remembered, because succeedWhen retries a failed assertion on the next tick.
+        boolean[] leftPartway = {false};
+        helper.succeedWhen(() -> {
+            if (!filled[0]) {
+                helper.assertTrue(!helper.getBlockState(work.treeBase()).is(Blocks.OAK_LOG),
+                        "the lumberjack has not started cutting");
+                // The collected log's stack still has room for the rest of the tree.
                 for (int slot = 0; slot < lumberjack.getInventory().getContainerSize(); slot++) {
                     if (lumberjack.getInventory().getItem(slot).isEmpty()) {
                         lumberjack.getInventory().setItem(slot, new ItemStack(Items.STICK, 64));
@@ -417,9 +449,104 @@ public final class BankGameplayGameTests {
                 }
                 filled[0] = true;
             }
-            helper.assertTrue(isRunning(work), "a full lumberjack did not leave for the bank");
-            helper.assertTrue(helper.getBlockState(work.treeTop()).is(Blocks.OAK_LOG),
-                    "the tree was already finished, so the visit proves nothing");
+            boolean visiting = isRunning(work);
+            leftPartway[0] |= visiting && helper.getBlockState(work.treeTop()).is(Blocks.OAK_LOG);
+            helper.assertFalse(leftPartway[0], "the bank visit started with the tree unfinished");
+            helper.assertTrue(visiting, "the visit has not started after the tree");
+        });
+    }
+
+
+    /** Component test: a stand-in task reports the furnace stage the bank goal reads. */
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_stage_visit")
+    public static void aBankVisitDoesNotStartDuringAFurnaceStage(GameTestHelper helper) {
+        LumberjackAtWork work = lumberjackBesideATallTree(helper);
+        Villager lumberjack = work.lumberjack();
+        lumberjack.setNoAi(true);
+        helper.getLevel().setDayTime(8_000L);
+        lumberjack.getInventory().addItem(new ItemStack(Items.STICK, 10));
+        VillagerTask[] stage = {VillagerTask.LOADING_FURNACE};
+        VillagerTaskSource source = worker -> stage[0];
+        ActiveVillagerTasks.begin(lumberjack, source);
+
+        helper.assertFalse(new VillagerInventoryBankGoal(lumberjack).canUse(),
+                "a bank visit started on the way to load a furnace");
+        stage[0] = VillagerTask.COLLECTING_CHARCOAL;
+        helper.assertFalse(new VillagerInventoryBankGoal(lumberjack).canUse(),
+                "a daily bank visit started on the way to collect charcoal");
+        for (int slot = 0; slot < lumberjack.getInventory().getContainerSize(); slot++) {
+            if (lumberjack.getInventory().getItem(slot).isEmpty()) {
+                lumberjack.getInventory().setItem(slot, new ItemStack(Items.STICK, 64));
+            }
+        }
+        helper.assertTrue(new VillagerInventoryBankGoal(lumberjack).canUse(),
+                "a full lumberjack collecting charcoal could not visit the bank");
+        stage[0] = VillagerTask.LOADING_FURNACE;
+        helper.assertFalse(new VillagerInventoryBankGoal(lumberjack).canUse(),
+                "a full lumberjack left for the bank while loading a furnace");
+        ActiveVillagerTasks.end(lumberjack, source);
+        helper.assertTrue(new VillagerInventoryBankGoal(lumberjack).canUse(),
+                "the bank visit did not return after the furnace stage");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_worthwhile_visit")
+    public static void aLumberjacksDailyVisitNeedsABatchToSell(GameTestHelper helper) {
+        LumberjackAtWork work = lumberjackBesideATallTree(helper);
+        Villager lumberjack = work.lumberjack();
+        lumberjack.setNoAi(true);
+        helper.getLevel().setDayTime(8_000L);
+        lumberjack.getInventory().addItem(new ItemStack(Items.STICK, 10));
+
+        helper.assertFalse(new VillagerInventoryBankGoal(lumberjack).canUse(),
+                "a daily visit started with only a donation to hand in");
+        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(lumberjack);
+        lumberjack.getInventory().addItem(new ItemStack(Items.OAK_LOG, 64));
+        helper.assertTrue(goal.canUse(), "a daily visit did not start with logs to sell");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_next_batch_reserve")
+    public static void onlyTheNextBatchAndOneCharcoalAreHeldBackFromADailyVisit(GameTestHelper helper) {
+        LumberjackAtWork work = lumberjackBesideATallTree(helper);
+        Villager lumberjack = work.lumberjack();
+        lumberjack.setNoAi(true);
+        helper.getLevel().setDayTime(8_000L);
+        lumberjack.getData(EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION).setCharcoalQuota(16.0D);
+        lumberjack.getInventory().addItem(new ItemStack(Items.OAK_LOG, 9));
+
+        helper.assertFalse(new VillagerInventoryBankGoal(lumberjack).canUse(),
+                "the logs for the next batch and its fuel were offered to the bank");
+        lumberjack.getInventory().addItem(new ItemStack(Items.CHARCOAL));
+        helper.assertTrue(new VillagerInventoryBankGoal(lumberjack).canUse(),
+                "a log beyond the next batch did not start a visit");
+        lumberjack.getInventory().removeAllItems();
+        lumberjack.getInventory().addItem(new ItemStack(Items.CHARCOAL));
+        helper.assertFalse(new VillagerInventoryBankGoal(lumberjack).canUse(),
+                "the last charcoal was offered to the bank");
+        lumberjack.getInventory().addItem(new ItemStack(Items.CHARCOAL, 32));
+        helper.assertTrue(new VillagerInventoryBankGoal(lumberjack).canUse(),
+                "charcoal beyond the spare did not start a visit");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_spare_charcoal", timeoutTicks = 1_800)
+    public static void aLumberjackSellsItsCharcoalButOne(GameTestHelper helper) {
+        LumberjackAtWork work = lumberjackBesideATallTree(helper);
+        Villager lumberjack = work.lumberjack();
+        for (int height = 0; height < 6; height++) {
+            helper.setBlock(work.treeBase().above(height), Blocks.AIR.defaultBlockState());
+        }
+        helper.getLevel().setDayTime(8_000L);
+        lumberjack.getInventory().addItem(new ItemStack(Items.CHARCOAL, 33));
+        boolean[] soldTheSpare = {false};
+        helper.onEachTick(() -> soldTheSpare[0] |=
+                lumberjack.getInventory().countItem(Items.CHARCOAL) < 1);
+
+        helper.succeedWhen(() -> {
+            helper.assertFalse(soldTheSpare[0], "the lumberjack sold its last charcoal");
+            helper.assertValueEqual(lumberjack.getInventory().countItem(Items.CHARCOAL), 1,
+                    "charcoal held after the bank visit");
         });
     }
 
@@ -560,6 +687,7 @@ public final class BankGameplayGameTests {
             // selector gets a fresh scheduled bank check after production.
             level.setDayTime(32_000L);
             lumberjack.getInventory().setItem(0, new ItemStack(Items.STICK, 10));
+            lumberjack.getInventory().setItem(1, new ItemStack(Items.OAK_LOG, 64));
         });
 
         helper.succeedWhen(() -> {

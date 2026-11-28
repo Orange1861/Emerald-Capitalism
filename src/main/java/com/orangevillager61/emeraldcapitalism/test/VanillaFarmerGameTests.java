@@ -28,6 +28,7 @@ public final class VanillaFarmerGameTests {
     @GameTest(template = "empty_20x3x20", batch = "ecap_farmer_vanilla_work", timeoutTicks = 3_300)
     public static void normalFarmerHarvestsAndReplantsMatureWheat(GameTestHelper helper) {
         installFloor(helper);
+        openCeiling(helper);
         BlockPos jobSite = new BlockPos(2, 1, 2);
         // Keep the crop at the edge of the secondary-POI sensor range from
         // the composter. The farmer starts on the opposite side of the
@@ -61,6 +62,18 @@ public final class VanillaFarmerGameTests {
         for (int x = 0; x < 20; x++) {
             for (int z = 0; z < 20; z++) {
                 helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE.defaultBlockState());
+            }
+        }
+    }
+
+    /**
+     * From 1.21.4 the test area has a barrier ceiling three blocks up, which leaves a villager no
+     * headroom to step onto the farmland.
+     */
+    private static void openCeiling(GameTestHelper helper) {
+        for (int x = 0; x < 20; x++) {
+            for (int z = 0; z < 20; z++) {
+                helper.setBlock(new BlockPos(x, 3, z), Blocks.AIR.defaultBlockState());
             }
         }
     }
