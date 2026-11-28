@@ -386,6 +386,13 @@ steps 5 and 6 are implemented separately but their gates close together.
 
 **Step 5 status (2026-11-16).** The task stages, the claim ledger, the furnace claim and pool, and the farmer bank-employment exclusion are built; the ledger is [`docs/qa/navigation/step-5-claim-contract.md`](../qa/navigation/step-5-claim-contract.md). Still open, and owned by the steps named there: the farmer lease generation and the attached-pumpkin claim (step 9), and retry policy inside a task (step 6). The gate closes with step 6.
 
+**Steps 5 and 6 status (2026-11-28).** The lumberjack runs on the Brain with village tree claims,
+village sapling spots and the furnace pool; automated tests pass on 1.21.1 and 1.21.4 apart from the
+five baseline failures, and the developer reports the in-game checks good. Both gates **stay open**:
+the order between tree and furnace claims has no gameplay case, the farmer claim rows wait for
+step 9, the scenario scenes are not built, and the lumberjack needs a new in-game check. See the
+[step 6 ledger](../qa/navigation/step-6-lumberjack-brain.md).
+
 If step 6 stalls, split it at the furnace: tree felling, drops, and
 replanting on the Brain first (step 6a), then furnace production and the pool
 (step 6b). The claim stages for trees then close with 6a, and the furnace pool
@@ -789,11 +796,14 @@ the membership rule above before adding it.
   rejoins the queue behind anyone already waiting.
 - A refused lumberjack joins a queue kept by the village, longest wait first,
   and keeps cutting and replanting.
-- While a lumberjack is waiting, its charcoal quota stops growing once it
-  reaches two batches (16 logs). Logs harvested beyond that are ordinary logs
-  and are delivered to the bank as usual. Without this cap the quota grows
-  without limit, logs reserved for charcoal are withheld from bank delivery,
-  and the inventory fills with logs that can be neither smelted nor delivered.
+- Harvesting never raises a charcoal quota above two batches (16 logs),
+  whether or not the lumberjack is waiting for a furnace. Logs harvested beyond
+  that are ordinary logs. Changed 2026-11-28: the cap first applied only while
+  waiting, which lapsed during smelting and long cutting runs.
+- A bank visit holds back only the next batch: up to eight owed logs, plus one
+  log for plank fuel when the lumberjack has no charcoal. Everything else may be
+  sold. A lumberjack never sells its last charcoal, so the next batch has fuel;
+  loading a furnace burns it and collection replaces it. (Added 2026-11-28.)
 - A lumberjack whose inventory is full and who has no furnace waits at its job
   site and asks again every 100 ticks. It does not path to a busy furnace.
 - When a furnace frees up, the lumberjack at the front of the queue gets it. A
@@ -876,6 +886,15 @@ returning holder finds its claim gone and clears its saved `charcoal_furnace`.
   there is no room, so nothing spills on the ground, and goes to the bank at
   the next stage boundary. If it cannot sell, it waits at its job site and
   checks again every 100 ticks.
+- Added 2026-11-28: a lumberjack's daily visit starts only if it can sell at
+  least one full priced batch or has bread to buy. Emeralds to bank and
+  unpriced donations are carried along but do not start a visit, and a day
+  without a worthwhile load is not used up. A full inventory goes as before.
+  Step 13 keeps this rule.
+- Added 2026-11-28: after a tree, unless a furnace load or collection is due,
+  the lumberjack claims the nearest tree left in the same chunk, one at a time,
+  before going back to its job site. The run ends when no tree there can be
+  claimed or fits in the inventory, or when work hours end.
 - A bank that will not buy needs no special rule. The lumberjack fills up and
   the rule above applies; a change in the bank's stock or prices unblocks it.
 - Payment stays an account credit, not items.
@@ -1837,8 +1856,9 @@ quota cap, and sapling ownership follow "Lumberjack furnaces" and "Trees and
 saplings". Split `LumberjackGoal` into a task state machine, the existing
 tree scanner, and the village furnace pool, and replace its single `failed`
 flag with named outcomes. Additional automated cases: a player's furnace
-inside the village is never loaded or emptied; a waiting lumberjack's quota
-stops at two batches and its extra logs reach the bank; a village with no
+inside the village is never loaded or emptied; a lumberjack's quota
+stops at two batches, only the next batch is held back from the bank, and the
+last charcoal is never sold; a village with no
 pool furnace delivers every log; a sapling planted outside the bounds is
 recorded by the planting village and harvested by a different lumberjack of
 that village after the planter is removed; no tree is felled inside another

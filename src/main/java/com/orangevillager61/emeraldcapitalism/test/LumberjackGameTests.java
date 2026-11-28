@@ -5,9 +5,12 @@ import com.orangevillager61.emeraldcapitalism.attachments.EmeraldCapitalismAttac
 import com.orangevillager61.emeraldcapitalism.behavior.BrainMovementIntent;
 import com.orangevillager61.emeraldcapitalism.entity.ai.LumberjackWorkBehavior;
 import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerSessionCleanup;
+import com.orangevillager61.emeraldcapitalism.navigation.TaskInterruption;
+import com.orangevillager61.emeraldcapitalism.navigation.TaskStage;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPBlocks;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
 import com.orangevillager61.emeraldcapitalism.util.PerformanceTimingCounters;
+import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
 import com.orangevillager61.emeraldcapitalism.world.forestry.FurnacePool;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
@@ -15,20 +18,24 @@ import com.orangevillager61.emeraldcapitalism.world.village.VillagerPOIRecord;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.behavior.BehaviorControl;
 import net.minecraft.world.entity.ai.behavior.VillagerGoalPackages;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
@@ -41,6 +48,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -159,6 +167,9 @@ public final class LumberjackGameTests {
         prepareWork(helper);
         buildTree(helper, TREE_BASE, 3);
         BlockPos branch = TREE_BASE.offset(1, 3, -1);
+        // From 1.21.4 the test area has a barrier ceiling at this height, which would make the
+        // branch read as a second trunk standing on solid ground.
+        helper.setBlock(branch.below(), Blocks.AIR.defaultBlockState());
         helper.setBlock(branch, Blocks.OAK_LOG.defaultBlockState());
         helper.setBlock(branch.above(), Blocks.OAK_LEAVES.defaultBlockState());
         Villager lumberjack = lumberjack(helper, 15, 1, 3);
@@ -458,6 +469,442 @@ public final class LumberjackGameTests {
     }
 
 
+    // ------------------------------------------------------------------ full inventory
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_full_waits_home", timeoutTicks = 3_000)
+    public static void aFullLumberjackBreaksNothingWaitsAtItsSawmillAndThenFinishesTheTree(GameTestHelper helper) {
+        prepareWork(helper);
+        buildTree(helper, TREE_BASE, 4);
+        Villager lumberjack = lumberjack(helper, 15, 1, 3);
+        BlockPos base = helper.absolutePos(TREE_BASE);
+        BlockPos sawmill = helper.absolutePos(SAWMILL);
+        long[] filledAt = {-1L};
+        boolean[] freed = {false};
+        // Remembered, because succeedWhen retries a failed assertion on the next tick.
+        boolean[] cutWhileFull = {false};
+        LumberjackWorkBehavior[] work = {null};
+        helper.onEachTick(() -> {
+            if (filledAt[0] >= 0L && !freed[0]) {
+                for (int height = 1; height < 4; height++) {
+                    cutWhileFull[0] |= !helper.getLevel().getBlockState(base.above(height)).is(Blocks.OAK_LOG);
+                }
+            }
+        });
+
+        helper.succeedWhen(() -> {
+            if (filledAt[0] < 0L) {
+                helper.assertFalse(helper.getLevel().getBlockState(base).is(Blocks.OAK_LOG),
+                        "waiting for the first log to be cut");
+                work[0] = runningWork(lumberjack);
+                helper.assertTrue(work[0] != null, "waiting for the work behavior");
+                fillInventory(lumberjack);
+                filledAt[0] = helper.getTick();
+            }
+            if (!freed[0]) {
+                helper.assertTrue(helper.getTick() - filledAt[0] > 400L, "waiting while full");
+                helper.assertTrue(lumberjack.blockPosition().closerThan(sawmill, 4.0D),
+                        "a full lumberjack with no bank is not waiting at its sawmill: "
+                                + lumberjack.blockPosition().subtract(sawmill));
+                helper.assertTrue(work[0].taskStage() == TaskStage.SUSPEND
+                                && work[0].lastInterruption() == TaskInterruption.FULL_INVENTORY,
+                        "the tree task was not suspended for a full inventory: "
+                                + work[0].taskStage() + " " + work[0].lastInterruption());
+                lumberjack.getInventory().clearContent();
+                freed[0] = true;
+            }
+            helper.assertFalse(cutWhileFull[0], "a full lumberjack broke a log");
+            for (int height = 1; height < 4; height++) {
+                helper.assertFalse(helper.getLevel().getBlockState(base.above(height)).is(Blocks.OAK_LOG),
+                        "the tree was not finished once there was room");
+            }
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_no_room", timeoutTicks = 2_400)
+    public static void aTreeIsNotStartedWithoutRoomForAllItsLogs(GameTestHelper helper) {
+        prepareWork(helper);
+        buildTree(helper, TREE_BASE, 4);
+        Villager lumberjack = lumberjack(helper, 15, 1, 3);
+        // Every slot but the three food slots, with room for two of the four logs.
+        int lastWorkSlot = lumberjack.getInventory().getContainerSize() - 4;
+        for (int slot = 0; slot < lastWorkSlot; slot++) {
+            lumberjack.getInventory().setItem(slot, new ItemStack(Items.DIRT, 64));
+        }
+        lumberjack.getInventory().setItem(lastWorkSlot, new ItemStack(Items.OAK_LOG, 62));
+        BlockPos base = helper.absolutePos(TREE_BASE);
+        boolean[] freed = {false};
+        boolean[] cutWithoutRoom = {false};
+        helper.onEachTick(() -> {
+            if (!freed[0]) {
+                for (int height = 0; height < 4; height++) {
+                    cutWithoutRoom[0] |= !helper.getLevel().getBlockState(base.above(height)).is(Blocks.OAK_LOG);
+                }
+            }
+        });
+        helper.runAfterDelay(600, () -> {
+            LumberjackWorkBehavior work = runningWork(lumberjack);
+            helper.assertTrue(work != null && work.currentTask(lumberjack) == VillagerTask.INVENTORY_FULL,
+                    "a lumberjack without room is not waiting for it");
+            helper.assertFalse(cutWithoutRoom[0], "a tree was started without room for its logs");
+            lumberjack.getInventory().clearContent();
+            freed[0] = true;
+        });
+
+        helper.succeedWhen(() -> {
+            helper.assertTrue(freed[0], "waiting without room");
+            for (int height = 1; height < 4; height++) {
+                helper.assertFalse(helper.getLevel().getBlockState(base.above(height)).is(Blocks.OAK_LOG),
+                        "the tree was not felled once there was room");
+            }
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_suspended_tree", timeoutTicks = 2_400)
+    public static void aPartlyCutTreeIsFinishedAfterItsTaskIsSuspended(GameTestHelper helper) {
+        prepareWork(helper);
+        buildTree(helper, TREE_BASE, 6);
+        Villager lumberjack = lumberjack(helper, 15, 1, 3);
+        Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+        BlockPos base = helper.absolutePos(TREE_BASE);
+        LumberjackWorkBehavior[] work = {null};
+        long[] tradedAt = {-1L};
+        boolean[] checked = {false};
+        helper.onEachTick(() -> {
+            if (tradedAt[0] < 0L) {
+                if (!helper.getLevel().getBlockState(base).is(Blocks.OAK_LOG) && runningWork(lumberjack) != null) {
+                    work[0] = runningWork(lumberjack);
+                    lumberjack.setTradingPlayer(player);
+                    tradedAt[0] = helper.getTick();
+                }
+            } else if (!checked[0] && helper.getTick() - tradedAt[0] >= 5L) {
+                helper.assertTrue(work[0].taskStage() == TaskStage.SUSPEND
+                                && work[0].lastInterruption() == TaskInterruption.TRADE,
+                        "trading did not suspend the tree task: " + work[0].taskStage()
+                                + " " + work[0].lastInterruption());
+                helper.assertTrue(helper.getLevel().getBlockState(base.above(5)).is(Blocks.OAK_LOG),
+                        "the tree was already finished, so resuming it proves nothing");
+                lumberjack.setTradingPlayer(null);
+                checked[0] = true;
+            }
+        });
+
+        helper.succeedWhen(() -> {
+            helper.assertTrue(checked[0], "waiting for the interrupted tree");
+            for (int height = 1; height < 6; height++) {
+                helper.assertFalse(helper.getLevel().getBlockState(base.above(height)).is(Blocks.OAK_LOG),
+                        "the suspended tree was not finished");
+            }
+            helper.assertTrue(work[0].taskStage() != TaskStage.SUSPEND, "the task never resumed");
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_tree_chain", timeoutTicks = 2_400)
+    public static void aLumberjackCutsTheNextTreeInTheChunkBeforeGoingHome(GameTestHelper helper) {
+        prepareWork(helper);
+        buildTree(helper, TREE_BASE, 4);
+        // The test area need not line up with chunks, so the neighbour is placed inside the chunk.
+        BlockPos first = helper.absolutePos(TREE_BASE);
+        int step = (first.getX() & 15) >= 6 ? -5 : 5;
+        BlockPos neighbourBase = TREE_BASE.offset(step, 0, 0);
+        buildTree(helper, neighbourBase, 4);
+        Villager lumberjack = lumberjack(helper, 15, 1, 3);
+        BlockPos sawmill = helper.absolutePos(SAWMILL);
+        BlockPos second = helper.absolutePos(neighbourBase);
+        boolean[] reachedTrees = {false};
+        boolean[] wentHomeBetween = {false};
+        helper.onEachTick(() -> {
+            boolean firstCut = !helper.getLevel().getBlockState(first.above(3)).is(Blocks.OAK_LOG);
+            boolean secondCut = !helper.getLevel().getBlockState(second.above(3)).is(Blocks.OAK_LOG);
+            reachedTrees[0] |= firstCut || secondCut;
+            wentHomeBetween[0] |= reachedTrees[0] && !(firstCut && secondCut)
+                    && lumberjack.blockPosition().closerThan(sawmill, 5.0D);
+        });
+
+        helper.succeedWhen(() -> {
+            helper.assertFalse(wentHomeBetween[0], "the lumberjack went home between neighbouring trees");
+            helper.assertFalse(helper.getLevel().getBlockState(first.above(3)).is(Blocks.OAK_LOG),
+                    "the first tree is still standing");
+            helper.assertFalse(helper.getLevel().getBlockState(second.above(3)).is(Blocks.OAK_LOG),
+                    "the neighbouring tree is still standing");
+        });
+    }
+
+    // ------------------------------------------------------------------ a tree that changes
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_changed_tree", timeoutTicks = 3_000)
+    public static void aTreeChangedWhileBeingCutIsLeftAndWorkContinuesElsewhere(GameTestHelper helper) {
+        prepareWork(helper);
+        buildTree(helper, TREE_BASE, 5);
+        lumberjack(helper, 15, 1, 3);
+        BlockPos base = helper.absolutePos(TREE_BASE);
+        BlockPos second = new BlockPos(3, 1, 18);
+        boolean[] changed = {false};
+        boolean[] brokeReplacement = {false};
+        helper.onEachTick(() -> {
+            if (changed[0]) {
+                for (int height = 1; height < 5; height++) {
+                    brokeReplacement[0] |= !helper.getLevel().getBlockState(base.above(height)).is(Blocks.STONE);
+                }
+            }
+        });
+
+        helper.succeedWhen(() -> {
+            if (!changed[0]) {
+                helper.assertFalse(helper.getLevel().getBlockState(base).is(Blocks.OAK_LOG),
+                        "waiting for the first log to be cut");
+                for (int height = 1; height < 5; height++) {
+                    helper.setBlock(TREE_BASE.above(height), Blocks.STONE.defaultBlockState());
+                }
+                buildTree(helper, second, 3);
+                changed[0] = true;
+            }
+            helper.assertFalse(brokeReplacement[0], "the lumberjack broke a block that replaced its tree");
+            for (int height = 0; height < 3; height++) {
+                helper.assertFalse(helper.getLevel().getBlockState(helper.absolutePos(second.above(height)))
+                        .is(Blocks.OAK_LOG), "the other tree has not been felled");
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ trading and sleeping
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_interrupt_trade", timeoutTicks = 2_000)
+    public static void tradingStopsTheLumberjacksWorkAndWorkResumes(GameTestHelper helper) {
+        Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+        interruptionTest(helper, "trading",
+                lumberjack -> lumberjack.setTradingPlayer(player),
+                lumberjack -> lumberjack.setTradingPlayer(null));
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_interrupt_sleep", timeoutTicks = 2_000)
+    public static void sleepStopsTheLumberjacksWorkAndWorkResumes(GameTestHelper helper) {
+        interruptionTest(helper, "sleep", lumberjack -> {
+            lumberjack.startSleeping(lumberjack.blockPosition());
+            lumberjack.getBrain().setActiveActivityIfPossible(Activity.REST);
+        }, lumberjack -> {
+            lumberjack.stopSleeping();
+            lumberjack.getBrain().setActiveActivityIfPossible(Activity.WORK);
+        });
+    }
+
+    // ------------------------------------------------------------------ furnace stages
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_two_furnaces", timeoutTicks = 3_200)
+    public static void oneLumberjackUsesOnlyOneOfTwoFurnaces(GameTestHelper helper) {
+        prepareWork(helper);
+        Village village = village(helper);
+        BlockPos first = placeFurnace(helper, village, new BlockPos(13, 1, 3));
+        BlockPos second = placeFurnace(helper, village, new BlockPos(11, 1, 3));
+        Villager lumberjack = batchLumberjack(helper, village);
+        boolean[] used = new boolean[2];
+        helper.onEachTick(() -> {
+            used[0] |= !furnaceAt(helper, first).getItem(0).isEmpty();
+            used[1] |= !furnaceAt(helper, second).getItem(0).isEmpty();
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(count(lumberjack, Items.CHARCOAL) >= 8, "the batch has not been collected");
+            helper.assertTrue(used[0] != used[1], "one batch did not use exactly one furnace");
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_blocked_furnace", timeoutTicks = 4_000)
+    public static void anUnreachableFurnaceIsNotLoadedAndTreeWorkContinues(GameTestHelper helper) {
+        prepareWork(helper);
+        Village village = village(helper);
+        BlockPos local = new BlockPos(13, 1, 5);
+        for (BlockPos position : BlockPos.betweenClosed(local.offset(-3, 0, -3), local.offset(3, 2, 3))) {
+            helper.setBlock(position, Blocks.GLASS.defaultBlockState());
+        }
+        BlockPos furnace = placeFurnace(helper, village, local);
+        buildTree(helper, TREE_BASE, 3);
+        Villager lumberjack = batchLumberjack(helper, village);
+        lumberjack.moveTo(helper.absoluteVec(new net.minecraft.world.phys.Vec3(18.5D, 1.0D, 3.5D)));
+
+        helper.succeedWhen(() -> {
+            helper.assertTrue(helper.getTick() > FurnacePool.RELOAD_GRACE_TICKS + 600L,
+                    "waiting past the first furnace requests");
+            for (int height = 0; height < 3; height++) {
+                helper.assertFalse(helper.getLevel()
+                                .getBlockState(helper.absolutePos(TREE_BASE.above(height))).is(Blocks.OAK_LOG),
+                        "an unreachable furnace stopped the tree work");
+            }
+            helper.assertTrue(furnaceAt(helper, furnace).getItem(0).isEmpty(),
+                    "an unreachable furnace was loaded");
+            helper.assertTrue(count(lumberjack, Items.OAK_LOG) >= 8, "the batch's logs went missing");
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_input_removed", timeoutTicks = 4_000)
+    public static void logsRemovedFromTheFurnaceAreOwedAgain(GameTestHelper helper) {
+        prepareWork(helper);
+        Village village = village(helper);
+        BlockPos furnace = placeFurnace(helper, village, new BlockPos(13, 1, 3));
+        Villager lumberjack = batchLumberjack(helper, village);
+        boolean[] removed = {false};
+
+        helper.succeedWhen(() -> {
+            if (!removed[0]) {
+                helper.assertTrue(batchLoaded(lumberjack, furnaceAt(helper, furnace)),
+                        "waiting for the batch to be loaded");
+                furnaceAt(helper, furnace).setItem(0, ItemStack.EMPTY);
+                removed[0] = true;
+            }
+            helper.assertTrue(lumberjack.getData(EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION)
+                    .getCharcoalQuota() >= 7.0D, "the removed logs' charcoal is not owed again");
+            helper.assertTrue(village.record().getFurnacePool(helper.getLevel().getGameTime())
+                    .claimOf(lumberjack.getUUID()).isEmpty(), "the claim on the emptied furnace survived");
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_foreign_output", timeoutTicks = 3_000)
+    public static void itemsSomeoneElsePutInTheOutputAreNeverTaken(GameTestHelper helper) {
+        prepareWork(helper);
+        Village village = village(helper);
+        BlockPos furnace = placeFurnace(helper, village, new BlockPos(13, 1, 3));
+        Villager lumberjack = batchLumberjack(helper, village);
+        long[] placedAt = {-1L};
+
+        helper.succeedWhen(() -> {
+            if (placedAt[0] < 0L) {
+                helper.assertTrue(batchLoaded(lumberjack, furnaceAt(helper, furnace)),
+                        "waiting for the batch to be loaded");
+                furnaceAt(helper, furnace).setItem(2, new ItemStack(Items.COBBLESTONE, 3));
+                placedAt[0] = helper.getTick();
+            }
+            helper.assertTrue(helper.getTick() - placedAt[0] > 600L, "waiting for collection checks");
+            helper.assertValueEqual(furnaceAt(helper, furnace).getItem(2).getCount(), 3,
+                    "someone else's output");
+            helper.assertValueEqual(count(lumberjack, Items.COBBLESTONE), 0,
+                    "someone else's items taken by the lumberjack");
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_full_collection", timeoutTicks = 5_000)
+    public static void aFullInventoryAtCollectionKeepsTheClaimAndCollectsLater(GameTestHelper helper) {
+        prepareWork(helper);
+        Village village = village(helper);
+        BlockPos furnace = placeFurnace(helper, village, new BlockPos(13, 1, 3));
+        Villager lumberjack = batchLumberjack(helper, village);
+        long[] filledAt = {-1L};
+        boolean[] freed = {false};
+
+        helper.succeedWhen(() -> {
+            FurnacePool pool = village.record().getFurnacePool(helper.getLevel().getGameTime());
+            if (filledAt[0] < 0L) {
+                helper.assertTrue(batchLoaded(lumberjack, furnaceAt(helper, furnace)),
+                        "waiting for the batch to be loaded");
+                fillInventory(lumberjack);
+                filledAt[0] = helper.getTick();
+            }
+            if (!freed[0]) {
+                // Longer than the whole batch takes to smelt.
+                helper.assertTrue(helper.getTick() - filledAt[0] > FurnacePool.SMELT_TICKS_PER_ITEM * 9L,
+                        "waiting for the batch to smelt");
+                helper.assertTrue(pool.claimOf(lumberjack.getUUID()).isPresent(),
+                        "a full lumberjack lost its claim");
+                helper.assertValueEqual(furnaceAt(helper, furnace).getItem(2).getCount(), 8,
+                        "charcoal waiting in the furnace");
+                lumberjack.getInventory().clearContent();
+                freed[0] = true;
+            }
+            helper.assertValueEqual(count(lumberjack, Items.CHARCOAL), 8, "collected charcoal");
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_claim_kept", timeoutTicks = 3_000)
+    public static void panicAndRestKeepALoadedFurnaceClaim(GameTestHelper helper) {
+        prepareWork(helper);
+        Village village = village(helper);
+        BlockPos furnace = placeFurnace(helper, village, new BlockPos(13, 1, 3));
+        Villager lumberjack = batchLumberjack(helper, village);
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(batchLoaded(lumberjack, furnaceAt(helper, furnace)),
+                        "waiting for the batch to be loaded"))
+                .thenExecute(() -> {
+                    lumberjack.setNoAi(true);
+                    FurnacePool pool = village.record().getFurnacePool(helper.getLevel().getGameTime());
+                    for (Activity activity : List.of(Activity.PANIC, Activity.REST)) {
+                        lumberjack.getBrain().setActiveActivityIfPossible(activity);
+                        lumberjack.getBrain().tick(helper.getLevel(), lumberjack);
+                        lumberjack.getBrain().tick(helper.getLevel(), lumberjack);
+                        helper.assertTrue(pool.claimOf(lumberjack.getUUID()).isPresent(),
+                                activity + " released a claim on a loaded furnace");
+                    }
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_holder_dies", timeoutTicks = 6_000)
+    public static void anotherLumberjackCollectsTheBatchOfOneThatDied(GameTestHelper helper) {
+        prepareWork(helper);
+        Village village = village(helper);
+        BlockPos furnace = placeFurnace(helper, village, new BlockPos(13, 1, 3));
+        Villager holder = batchLumberjack(helper, village);
+        Villager[] heir = {null};
+
+        helper.succeedWhen(() -> {
+            if (heir[0] == null) {
+                helper.assertTrue(batchLoaded(holder, furnaceAt(helper, furnace)),
+                        "waiting for the batch to be loaded");
+                holder.remove(Entity.RemovalReason.KILLED);
+                heir[0] = secondLumberjack(helper, 14, 1, 3);
+                village.record().addMember(member(heir[0], helper.getLevel()));
+                heir[0].getInventory().addItem(new ItemStack(Items.OAK_LOG, 8));
+                heir[0].getInventory().addItem(new ItemStack(Items.CHARCOAL));
+                heir[0].getData(EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION).setCharcoalQuota(8.0D);
+            }
+            // The dead lumberjack's eight, then its own eight.
+            helper.assertTrue(count(heir[0], Items.CHARCOAL) >= 16,
+                    "the next lumberjack has not collected both batches: " + count(heir[0], Items.CHARCOAL));
+        });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_saved_mid_batch", timeoutTicks = 2_000)
+    public static void aLoadedBatchSurvivesSavingAndLoadingTheLumberjack(GameTestHelper helper) {
+        prepareWork(helper);
+        Village village = village(helper);
+        BlockPos furnace = placeFurnace(helper, village, new BlockPos(13, 1, 3));
+        Villager lumberjack = batchLumberjack(helper, village);
+
+        helper.succeedWhen(() -> {
+            helper.assertTrue(batchLoaded(lumberjack, furnaceAt(helper, furnace)),
+                    "waiting for the batch to be loaded");
+            lumberjack.getData(EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION).setCharcoalQuota(3.0D);
+            CompoundTag saved = lumberjack.saveWithoutId(new CompoundTag());
+            Villager loaded = new Villager(EntityType.VILLAGER, helper.getLevel());
+            loaded.load(saved);
+            var production = loaded.getData(EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION);
+            helper.assertTrue(production.getCharcoalQuota() == 3.0D, "the owed charcoal was not saved");
+            helper.assertTrue(production.getPendingCharcoalFurnace()
+                    .map(position -> position.pos().equals(furnace)).orElse(false),
+                    "the loaded furnace was not saved");
+        });
+    }
+
+    private static Villager batchLumberjack(GameTestHelper helper, Village village) {
+        Villager lumberjack = lumberjack(helper, 15, 1, 3);
+        village.record().addMember(member(lumberjack, helper.getLevel()));
+        lumberjack.getInventory().addItem(new ItemStack(Items.OAK_LOG, 8));
+        lumberjack.getInventory().addItem(new ItemStack(Items.CHARCOAL));
+        lumberjack.getData(EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION).setCharcoalQuota(8.0D);
+        return lumberjack;
+    }
+
+    private static boolean batchLoaded(Villager lumberjack, FurnaceBlockEntity furnace) {
+        return lumberjack.getData(EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION)
+                .getPendingCharcoalFurnace().isPresent() && !furnace.getItem(0).isEmpty();
+    }
+
+    private static FurnaceBlockEntity furnaceAt(GameTestHelper helper, BlockPos position) {
+        return (FurnaceBlockEntity) helper.getLevel().getBlockEntity(position);
+    }
+
+    private static void fillInventory(Villager villager) {
+        for (int slot = 0; slot < villager.getInventory().getContainerSize(); slot++) {
+            villager.getInventory().setItem(slot, new ItemStack(Items.DIRT, 64));
+        }
+    }
+
     // ------------------------------------------------------------------ interruptions
 
     @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_interrupt_panic", timeoutTicks = 2_000)
@@ -483,6 +930,13 @@ public final class LumberjackGameTests {
      * game tick, so the activity is under the test's control. The behavior is never ticked directly.
      */
     private static void interruptionTest(GameTestHelper helper, Activity interrupting) {
+        interruptionTest(helper, interrupting.toString(),
+                lumberjack -> lumberjack.getBrain().setActiveActivityIfPossible(interrupting),
+                lumberjack -> lumberjack.getBrain().setActiveActivityIfPossible(Activity.WORK));
+    }
+
+    private static void interruptionTest(GameTestHelper helper, String interrupting,
+                                         Consumer<Villager> begin, Consumer<Villager> end) {
         prepareWork(helper);
         buildTree(helper, TREE_BASE, 6);
         Villager lumberjack = lumberjack(helper, 15, 1, 3);
@@ -491,15 +945,15 @@ public final class LumberjackGameTests {
         lumberjack.getBrain().setActiveActivityIfPossible(Activity.WORK);
         driveUntil(helper, lumberjack, 400, () -> running(lumberjack),
                 "the lumberjack's work never started", () -> {
-                    lumberjack.getBrain().setActiveActivityIfPossible(interrupting);
+                    begin.accept(lumberjack);
                     // The Brain stops a behavior of the old activity on its next tick.
                     driveFor(helper, lumberjack, 2, () -> null, () ->
                             driveFor(helper, lumberjack, 40, () -> running(lumberjack)
-                                    ? "the work behavior kept running in the " + interrupting + " activity"
+                                    ? "the work behavior kept running during " + interrupting
                                     : ownsWalkTarget(lumberjack)
-                                    ? "the lumberjack left a walk target in the " + interrupting + " activity"
+                                    ? "the lumberjack left a walk target during " + interrupting
                                     : null, () -> {
-                                lumberjack.getBrain().setActiveActivityIfPossible(Activity.WORK);
+                                end.accept(lumberjack);
                                 // The Brain leaves a behavior of the old activity running, and with the AI
                                 // off nothing consumes the walk target it keeps writing (a hiding
                                 // place, a flee direction), so it is cleared on every tick here.
@@ -936,6 +1390,14 @@ public final class LumberjackGameTests {
     private static boolean running(Villager villager) {
         return villager.getBrain().getRunningBehaviors().stream()
                 .anyMatch(behavior -> behavior instanceof LumberjackWorkBehavior);
+    }
+
+    private static LumberjackWorkBehavior runningWork(Villager villager) {
+        return villager.getBrain().getRunningBehaviors().stream()
+                .filter(LumberjackWorkBehavior.class::isInstance)
+                .map(LumberjackWorkBehavior.class::cast)
+                .findFirst()
+                .orElse(null);
     }
 
     private static boolean ownsWalkTarget(Villager villager) {

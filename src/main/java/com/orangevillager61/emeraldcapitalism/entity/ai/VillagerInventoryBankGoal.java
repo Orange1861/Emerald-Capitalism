@@ -32,6 +32,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 import java.util.EnumSet;
+import java.util.Set;
 
 /** Sends villagers to their village bank for one staggered daily delivery or a full-inventory cleanup. */
 public final class VillagerInventoryBankGoal extends Goal implements VillagerTaskSource {
@@ -86,7 +87,10 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
             return false;
         }
 
-        boolean inventoryFull = isInventoryFull();
+        Set<VillagerTask> tasks = EnumSet.noneOf(VillagerTask.class);
+        ActiveVillagerTasks.collect(villager, tasks);
+        // A worker waiting for room is full even if it still has a slot that takes only food.
+        boolean inventoryFull = isInventoryFull() || tasks.contains(VillagerTask.INVENTORY_FULL);
         if (!isDaytime(level)) {
             return false;
         }
@@ -94,10 +98,12 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         if (!inventoryFull && !dailyCheckAvailable) {
             return false;
         }
-        // A lumberjack taken to a distant bank cannot path back to its tree, so the daily visit
-        // waits. A full inventory goes at once: cutting has already stopped. No cooldown, so the
-        // gap between two trees is enough to start the visit.
-        if (!inventoryFull && LumberjackTreeClaims.holdsTree(level, villager.getUUID())) {
+        // A lumberjack's trip starts only between production stages: never while it holds a tree,
+        // never on the way to load a furnace, and on the way to collect from one only when full.
+        // No cooldown, so the gap between two stages is enough to start the visit.
+        if (LumberjackTreeClaims.holdsTree(level, villager.getUUID())
+                || tasks.contains(VillagerTask.LOADING_FURNACE)
+                || (!inventoryFull && tasks.contains(VillagerTask.COLLECTING_CHARCOAL))) {
             return false;
         }
 
@@ -107,10 +113,14 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
             return false;
         }
         BankAccountData.get(level).openAccount(villager.getUUID());
-        boolean pendingDelivery = hasLiquidatableItems(level);
+        // A lumberjack's daily visit waits until it is worth the walk: a full batch to sell, or
+        // bread to buy. A full inventory goes with whatever the bank will take.
+        boolean salesOnly = !inventoryFull && isLumberjackDelivery();
+        boolean pendingDelivery = hasLiquidatableItems(level, salesOnly);
         boolean pendingBreadPurchase = !inventoryFull && hasPendingBreadPurchase(level);
         if (!pendingDelivery && !pendingBreadPurchase) {
-            if (dailyCheckAvailable) {
+            // The lumberjack may have a load worth taking later in the day.
+            if (dailyCheckAvailable && !salesOnly) {
                 lastDailyCheckDay = dayIndex(level);
             }
             nextActionTick = level.getGameTime() + FAILURE_COOLDOWN;
@@ -240,7 +250,7 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
     private boolean liquidateInventory(ServerLevel level) {
         boolean transferred = bank.depositVillagerEmeralds(level, villager) > 0;
         int logsToReserve = logsReservedForCharcoal();
-        int charcoalToReserve = charcoalReservedForProduction();
+        int charcoalToReserve = spareCharcoalReserved();
         int wheatToSell = wheatSaleQuantity(level);
         int breadToSell = breadSaleQuantity(level);
         for (int slot = 0; slot < villager.getInventory().getContainerSize(); slot++) {
@@ -350,14 +360,15 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         return quote != null && quote.valid() && quote.quantity() > 0;
     }
 
-    private boolean hasLiquidatableItems(ServerLevel level) {
-        if (EmeraldConsolidationUtils.countEmeraldValue(villager.getInventory()) > 0
+    /** With {@code salesOnly}, emeralds to bank and unpriced donations do not count. */
+    private boolean hasLiquidatableItems(ServerLevel level, boolean salesOnly) {
+        if (!salesOnly && EmeraldConsolidationUtils.countEmeraldValue(villager.getInventory()) > 0
                 && bank.getEmeraldStorageCapacity(level) > 0) {
             return true;
         }
 
         int logsToReserve = logsReservedForCharcoal();
-        int charcoalToReserve = charcoalReservedForProduction();
+        int charcoalToReserve = spareCharcoalReserved();
         int wheatToSell = wheatSaleQuantity(level);
         int breadToSell = breadSaleQuantity(level);
         for (int slot = 0; slot < villager.getInventory().getContainerSize(); slot++) {
@@ -382,7 +393,8 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
             } else if (stack.is(Items.BREAD)) {
                 transferableCount = Math.min(transferableCount, breadToSell);
             }
-            if (transferableCount > 0 && hasTransferableQuantity(level, stack, transferableCount)) {
+            if (transferableCount > 0 && (!salesOnly || findMarketItem(stack) != null)
+                    && hasTransferableQuantity(level, stack, transferableCount)) {
                 return true;
             }
         }
@@ -408,31 +420,14 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         if (!isLumberjackDelivery()) {
             return 0;
         }
-
-        int availableLogs = countInventoryItem(ItemTags.LOGS);
-        int conversions = pendingCharcoalConversions(availableLogs);
-        if (conversions <= 0) {
-            return 0;
-        }
-
-        int availableCharcoalFuel = countInventoryItem(Items.CHARCOAL);
-        int logFuelConversions = Math.max(0, conversions - availableCharcoalFuel);
-        return conversions + logFuelConversions;
-    }
-
-    private int charcoalReservedForProduction() {
-        if (!isLumberjackDelivery()) {
-            return 0;
-        }
-        return Math.min(pendingCharcoalConversions(countInventoryItem(ItemTags.LOGS)),
-                countInventoryItem(Items.CHARCOAL));
-    }
-
-    private int pendingCharcoalConversions(int availableLogs) {
         LumberjackProductionAttachment production = villager.getData(
                 EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION);
-        return CharcoalProductionPolicy.wholeConversions(
-                production.getCharcoalQuota(), availableLogs);
+        return CharcoalProductionPolicy.logsReservedForNextBatch(production.getCharcoalQuota(),
+                countInventoryItem(ItemTags.LOGS), countInventoryItem(Items.CHARCOAL));
+    }
+
+    private int spareCharcoalReserved() {
+        return isLumberjackDelivery() ? CharcoalProductionPolicy.SPARE_CHARCOAL : 0;
     }
 
     private int countInventoryItem(net.minecraft.tags.TagKey<Item> tag) {

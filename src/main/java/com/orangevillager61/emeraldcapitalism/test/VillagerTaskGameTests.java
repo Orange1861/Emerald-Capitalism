@@ -102,7 +102,7 @@ public final class VillagerTaskGameTests {
         installFloor(helper);
         ServerLevel level = helper.getLevel();
         Villager villager = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 10, 1, 10);
-        helper.spawn(EntityType.BOAT, new BlockPos(11, 1, 10));
+        spawnBoat(helper, new BlockPos(11, 1, 10));
         boolean previous = Config.enableBoatAvoidance;
         Config.enableBoatAvoidance = true;
         try {
@@ -127,7 +127,7 @@ public final class VillagerTaskGameTests {
         boolean previous = Config.enableBoatAvoidance;
         Config.enableBoatAvoidance = true;
         WanderingTrader trader = helper.spawn(EntityType.WANDERING_TRADER, 10, 1, 10);
-        Boat boat = helper.spawn(EntityType.BOAT, new BlockPos(11, 1, 10));
+        Boat boat = spawnBoat(helper, new BlockPos(11, 1, 10));
         List<VillagerTask> seen = new ArrayList<>();
         helper.onEachTick(() -> {
             if (seen.isEmpty() && VillagerTaskReader.read(trader) == VillagerTask.AVOIDING_BOAT) {
@@ -189,5 +189,13 @@ public final class VillagerTaskGameTests {
                 helper.setBlock(new BlockPos(x, 0, z), Blocks.DIRT);
             }
         }
+    }
+
+    private static Boat spawnBoat(GameTestHelper helper, BlockPos position) {
+//? if >=1.21.4 {
+        /*return helper.spawn(EntityType.OAK_BOAT, position);
+*///?} else {
+        return helper.spawn(EntityType.BOAT, position);
+//?}
     }
 }

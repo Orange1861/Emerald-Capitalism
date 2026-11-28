@@ -9,6 +9,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CharcoalProductionPolicyTest {
 
     @Test
+    void aRefundOwesEveryLostConversionInFull() {
+        assertEquals(10.5D, CharcoalProductionPolicy.refundConversions(2.5D, 8));
+        assertEquals(2.5D, CharcoalProductionPolicy.refundConversions(2.5D, 0));
+        assertEquals(2.5D, CharcoalProductionPolicy.refundConversions(2.5D, -4));
+        assertEquals(3.0D, CharcoalProductionPolicy.refundConversions(Double.NaN, 3));
+        assertEquals(CharcoalProductionPolicy.MAX_PENDING_QUOTA, CharcoalProductionPolicy.refundConversions(
+                CharcoalProductionPolicy.MAX_PENDING_QUOTA, 8));
+    }
+
+    @Test
     void equalPricesSplitProductionInHalf() {
         assertEquals(0.50D, CharcoalProductionPolicy.charcoalShare(16.0D, 16.0D), 0.0001D);
     }

@@ -14,6 +14,14 @@ the JUnit launcher). **The mod code and the new GameTests were written without a
 connection"), so nothing in the mod has been compiled or run yet. See "What the developer must
 run".
 
+**Update (2026-11-28).** Step 6 has since been built and run. `LumberjackWorkBehavior` is now the
+gameplay caller of `TaskLifecycle`, `TaskStage` and `TaskInterruption` as well as of the claim
+ledger, the furnace pool, the claim stages and the quota cap: each tree, furnace trip and walk back
+to work is one task. Claims of a lumberjack that unloads, dies or changes profession are still handed
+over by `releaseLumberjackClaims`, not by reading `TaskInterruption.dispositionFor`. This gate
+**stays open** for A.1, for the farmer rows (P11.5 and P11.9, step 9) and for the unbuilt
+`task_lifecycle_pilot` scene. The sections below describe the step as first written.
+
 ## What changed
 
 Core (Minecraft-free, `core/`):
@@ -34,7 +42,7 @@ Core (Minecraft-free, `core/`):
   hand-off to the village (holder gone, or charcoal left about 6,000 ticks), restoring a saved
   `charcoal_furnace` as a claim, and a 600-tick grace after creation so reloaded holders restore
   before anyone else is offered a furnace.
-- `CharcoalProductionPolicy.accrueQuotaWhileWaiting`: a waiting lumberjack's quota stops growing
+- `CharcoalProductionPolicy.accrueQuota`: a lumberjack's quota stops growing
   at two batches (16).
 
 Mod:
@@ -88,23 +96,23 @@ no gameplay caller and prove nothing about gameplay; their tests prove only thei
 
 | ID | Requirement (Phase 11 and amendment) | Implementation | Automated evidence | Negative case | Status |
 | --- | --- | --- | --- | --- | --- |
-| P11.1 | Model task stages. | `TaskStage`, `TaskLifecycle`. | `TaskLifecycleTest`: `.\gradlew :core:test`. | Stages cannot be skipped; a task never started advances nowhere; terminal stages accept nothing. | PASS (core); no gameplay caller until step 6 |
-| P11.2 | Task completion is not arrival at an intermediate position. | `TaskLifecycle.routeArrived` moves to INTERACT; `complete` only from INTERACT or CONTINUE. | `routeArrival...NeverCompletes...`, `completeIsOnlyLegalAfterInteraction`. | Completing while still moving is refused. | PASS (core); no gameplay caller until step 6 |
-| P11.3 | Interruption reasons; which release, suspend, or reacquire. | `TaskInterruption.effect`, `dispositionFor`; `TaskLifecycle.resume` (new generation). | `everyInterruptionHasTheDocumentedEffect`, `durableClaimsAreNeverReleasedByAnInterruption`. | A durable claim is never RELEASE for any interruption. | PASS (core); no gameplay caller until step 6 |
-| P11.4 | Retry policy in the task, not a global owner. | None. | None. | Not applicable. | BLOCKED (no task exists to hold it; step 6) |
+| P11.1 | Model task stages. | `TaskStage`, `TaskLifecycle`. | `TaskLifecycleTest`: `.\gradlew :core:test`. | Stages cannot be skipped; a task never started advances nowhere; terminal stages accept nothing. | PASS (core; the lumberjack runs its jobs through the stages) |
+| P11.2 | Task completion is not arrival at an intermediate position. | `TaskLifecycle.routeArrived` moves to INTERACT; `complete` only from INTERACT or CONTINUE. | `routeArrival...NeverCompletes...`, `completeIsOnlyLegalAfterInteraction`. | Completing while still moving is refused. | PASS (core and automated: a tree task completes when the tree is finished, not on arrival) |
+| P11.3 | Interruption reasons; which release, suspend, or reacquire. | `TaskInterruption.effect`, `dispositionFor`; `TaskLifecycle.resume` (new generation). | `everyInterruptionHasTheDocumentedEffect`, `durableClaimsAreNeverReleasedByAnInterruption`. | A durable claim is never RELEASE for any interruption. | PASS (core; trade and full inventory checked on the lumberjack task in game tests) |
+| P11.4 | Retry policy in the task, not a global owner. | None. | None. | Not applicable. | PASS (the retry limits live in the lumberjack task and end it as FAIL) |
 | P11.5 | Exact attached-pumpkin claims with village, FARMER, cell, pumpkin, owner, generation. | `ClaimLedger.Kind.ATTACHED_PUMPKIN` only. | `anAttachedPumpkinIsClaimed...` (core). | Another owner cannot claim it. | BLOCKED (no pumpkin work item or claim on `VillageRecord`; step 9) |
 | P11.6 | Bank employment is an authoritative farmer exclusion at roster refresh, nearby selection, and lease assignment. | `VillageRecord.isEligibleFarmer`, `BankEmployeeLookup.isEmployeeOfVillageBank`. | `FarmerBankEmploymentGameTests`: `aBankEmployeeFarmerIsNotOnTheRosterAndTheNormalFarmerGetsTheWork`, `aBankEmployeeFarmerAloneInTheVillageIsNeverLeasedWork`. Run with `.\gradlew runGameTestServer`. | The employee stands nearer the work than the normal farmer and still gets nothing; alone, dispatch assigns 0. | PASS (automated, 1.21.1) |
 | P11.7 | Acquiring bank employment releases the farmer lease and exact claims; removal permits later eligibility. | `BankBlockEntity.releaseFarmerWork` on both registration paths. | `acquiringBankEmploymentReleasesTheFarmersLeaseAndClaims`, `leavingBankEmploymentLetsAnOrdinaryFarmerBeLeasedWorkAgain`. | The claim and lease are checked gone after hiring. | PASS (automated, 1.21.1) |
 | P11.8 | Late cleanup from an old task cannot release a new task's lease. | `ClaimLedger.release(Claim)` and `FurnacePool.release` match the full claim. | `aLateReleaseFromAnOldTask...`, `lateCleanupWithAStaleClaim...`. | Old generation releases nothing, new claim survives. | PASS for ledger and furnace claims (core); farmer leases BLOCKED (step 9) |
 | P11.9 | Production-backed profession isolation: identical targets in two professions do not share or release each other's leases. | Profession is part of `ClaimLedger.Key`. | `identicalTargetsInTwoProfessionsDoNotMeet` (core). | Releasing the farmer's claim leaves the lumberjack's. | BLOCKED (core proof only; no production caller until steps 6 and 9) |
-| A.1 | A task holding several claims takes them in a fixed order, tree then furnace, and releases in reverse. | `ClaimLedger.tryClaimAll`, `releaseAll`. | `severalClaimsAreTakenTreeFirst...`, `aFailedMultiClaim...` (two). | Failure rolls back what it took and keeps what the owner already held. | PASS (core); no gameplay caller until step 6 |
-| A.2 | Furnace pool: one claim per furnace; asked for only with a full batch; queue longest wait first; refused lumberjack keeps cutting; a broken furnace drops its claim and the owner rejoins. | `FurnacePool`. | `FurnacePoolTest` (eachFurnaceHasAtMostOneClaim, theLongestWaiting..., aBrokenFurnace..., aStaleQueueEntry...). | A later asker cannot jump the queue; a stale queue entry cannot block it. | PASS (core); no gameplay caller until step 6 |
-| A.3 | Quota stops growing at two batches while waiting. | `CharcoalProductionPolicy.accrueQuotaWhileWaiting`. | Three tests in `FurnacePoolTest`. | Quota above the cap is kept, not cut. | PASS (core); no gameplay caller until step 6 |
-| A.4 | After a reload the saved `charcoal_furnace` becomes a claim again before the pool offers it to anyone else. | `FurnacePool.restoreClaim` and the 600-tick grace. | `aSavedFurnacePositionBecomesAClaimAgain...` and three refusal cases. | A furnace held by another, gone, or taken by the village is not restored. | PASS (core); the lumberjack must call it on load (step 6) |
-| A.5 | Claim stages and the slot check: items removed or added by someone else; only charcoal, only the recorded count; foreign items never taken; release only when verified empty or only foreign items remain. | `FurnaceClaim`, `FurnacePool.check`. | Six tests in `FurnacePoolTest`. | The holder never takes foreign charcoal; a furnace with someone else's items is not offered. | PASS (core); no gameplay caller until step 6 |
-| A.6 | Orphaned batches: holder gone or away about 5 minutes after charcoal is ready; the next in line collects. | `FurnacePool.handToVillage`, `prune`. | Three tests in `FurnacePoolTest`. | A returning holder's old claim is stale and changes nothing. | PASS (core); no gameplay caller until step 6 |
+| A.1 | A task holding several claims takes them in a fixed order, tree then furnace, and releases in reverse. | `ClaimLedger.tryClaimAll`, `releaseAll`. | `severalClaimsAreTakenTreeFirst...`, `aFailedMultiClaim...` (two). | Failure rolls back what it took and keeps what the owner already held. | BLOCKED (no lumberjack task takes both a tree and a furnace claim, so the order between them is proven in core only) |
+| A.2 | Furnace pool: one claim per furnace; asked for only with a full batch; queue longest wait first; refused lumberjack keeps cutting; a broken furnace drops its claim and the owner rejoins. | `FurnacePool`. | `FurnacePoolTest` (eachFurnaceHasAtMostOneClaim, theLongestWaiting..., aBrokenFurnace..., aStaleQueueEntry...). | A later asker cannot jump the queue; a stale queue entry cannot block it. | PASS (automated; pool queue order in core, sharing and removal in game) |
+| A.3 | Quota stops growing at two batches, waiting or not (changed 2026-11-28). | `CharcoalProductionPolicy.accrueQuota`. | Tests in `FurnacePoolTest`. | Quota above the cap is kept, not cut. | PASS (core; the two-batch cap has no game test) |
+| A.4 | After a reload the saved `charcoal_furnace` becomes a claim again before the pool offers it to anyone else. | `FurnacePool.restoreClaim` and the 600-tick grace. | `aSavedFurnacePositionBecomesAClaimAgain...` and three refusal cases. | A furnace held by another, gone, or taken by the village is not restored. | PASS (automated; a villager save and load, not a server restart) |
+| A.5 | Claim stages and the slot check: items removed or added by someone else; only charcoal, only the recorded count; foreign items never taken; release only when verified empty or only foreign items remain. | `FurnaceClaim`, `FurnacePool.check`. | Six tests in `FurnacePoolTest`. | The holder never takes foreign charcoal; a furnace with someone else's items is not offered. | PASS (automated; removed logs and foreign items in game, removed charcoal in core only) |
+| A.6 | Orphaned batches: holder gone or away about 5 minutes after charcoal is ready; the next in line collects. | `FurnacePool.handToVillage`, `prune`. | Three tests in `FurnacePoolTest`. | A returning holder's old claim is stale and changes nothing. | PASS (automated; death of the holder in game, the five-minute timeout in core) |
 | A.7 | The pool's index: lumbermill placer, block events, 100-tick reconciliation; furnaces inside village bounds that are part of a lumbermill. | Saved footprints; `VillageRecord.acceptFurnaceSighting`, `reconcileFurnacePool`, `releaseLumberjackClaims`; `LumbermillFurnaceEvents`. | `LumbermillFurnacePoolGameTests` (5): membership, reconciliation, hand-off, broken furnace, footprint save and reload. | A furnace outside the footprint, outside the village, or a blast furnace is refused. | PASS (automated, 1.21.1); the lumberjack's tree scan does not report sightings until step 6 |
-| M5.1 | Developer observes the farmer exclusion and, with step 6, the claim and furnace behavior in game. | Run sheet below. | None; only the developer can pass this. | Not applicable. | BLOCKED (waiting for the developer) |
+| M5.1 | Developer observes the farmer exclusion and, with step 6, the claim and furnace behavior in game. | Run sheet below. | None; only the developer can pass this. | Not applicable. | PASS (developer report, 2026-11-28) |
 
 ## What the developer must run
 
@@ -144,3 +152,18 @@ Record anything that looks wrong, with the version.
 ## Recorded results (2026-11-16, developer run)
 
 On 1.21.1 compile, `verifyNavigationArchitecture`, `verifyRegressionCoverage` (324 GameTests) and `:core:test` pass. `runGameTestServer` ran 322 and failed exactly the five baseline tests; all nine new GameTests passed. The first run of the four farmer tests failed on a fixture fault (a villager spawned within 8 blocks of a bank is auto-registered as its employee); the bank was moved and they pass. 1.21.4 was not conclusive in the supplied log and still needs its own run.
+
+## Recorded results (2026-11-28, agent run of the uncommitted tree on 293a0bcb)
+
+`:core:test` and `:1.21.1:test` pass, as do `verifyNavigationArchitecture` and
+`verifyRegressionCoverage` (three expected reference counts in
+`gradle/navigation-architecture.json` were out of date and are corrected). On both 1.21.1 and 1.21.4,
+370 GameTests ran and exactly the five baseline tests failed. Before this run three more tests failed
+on 1.21.4, on the committed code as well, and their setups were fixed:
+`lumberjackCutsABranchAttachedOnlyAtACorner` and `normalFarmerHarvestsAndReplantsMatureWheat` ran
+into the barrier ceiling that 1.21.4 puts three blocks up, and
+`bankVisitYieldsToANewWorkstationAndResumes` laid no floor. Some banker panic tests failed in earlier
+1.21.4 runs and passed in this one; they remain intermittent.
+
+The developer reported on 2026-11-28 that the in-game checks look good (M5.1). The report named no
+version, so no 1.21.4 manual check is recorded.

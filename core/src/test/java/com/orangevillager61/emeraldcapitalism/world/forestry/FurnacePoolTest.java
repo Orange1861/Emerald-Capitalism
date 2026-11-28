@@ -363,21 +363,24 @@ class FurnacePoolTest {
     // ----- quota cap -----
 
     @Test
-    void aWaitingLumberjacksQuotaStopsGrowingAtTwoBatches() {
-        double quota = 14.0D;
-        quota = CharcoalProductionPolicy.accrueQuotaWhileWaiting(quota, 20, 0.5D);
-        assertEquals(CharcoalProductionPolicy.WAITING_QUOTA_CAP, quota);
-        assertEquals(16.0D, CharcoalProductionPolicy.accrueQuotaWhileWaiting(quota, 100, 0.5D));
+    void aQuotaStopsGrowingAtTwoBatches() {
+        double quota = CharcoalProductionPolicy.accrueQuota(14.0D, 20, 0.5D);
+        assertEquals(CharcoalProductionPolicy.QUOTA_CAP, quota);
+        assertEquals(16.0D, CharcoalProductionPolicy.accrueQuota(quota, 100, 0.5D));
     }
 
     @Test
     void aQuotaAlreadyAboveTheCapIsKeptNotCut() {
-        assertEquals(30.0D, CharcoalProductionPolicy.accrueQuotaWhileWaiting(30.0D, 10, 0.5D));
+        assertEquals(30.0D, CharcoalProductionPolicy.accrueQuota(30.0D, 10, 0.5D));
     }
 
     @Test
-    void belowTheCapAWaitingQuotaGrowsAsUsual() {
-        assertEquals(CharcoalProductionPolicy.accrueQuota(2.0D, 4, 0.5D),
-                CharcoalProductionPolicy.accrueQuotaWhileWaiting(2.0D, 4, 0.5D));
+    void onlyTheNextBatchIsReserved() {
+        assertEquals(8, CharcoalProductionPolicy.logsReservedForNextBatch(16.0D, 64, 1));
+        assertEquals(9, CharcoalProductionPolicy.logsReservedForNextBatch(16.0D, 64, 0));
+        assertEquals(3, CharcoalProductionPolicy.logsReservedForNextBatch(3.5D, 64, 1));
+        assertEquals(4, CharcoalProductionPolicy.logsReservedForNextBatch(3.5D, 64, 0));
+        assertEquals(5, CharcoalProductionPolicy.logsReservedForNextBatch(16.0D, 5, 0));
+        assertEquals(0, CharcoalProductionPolicy.logsReservedForNextBatch(0.5D, 64, 0));
     }
 }
