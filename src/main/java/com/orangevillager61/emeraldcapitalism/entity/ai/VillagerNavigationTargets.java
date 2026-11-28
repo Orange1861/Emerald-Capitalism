@@ -27,6 +27,10 @@ public final class VillagerNavigationTargets {
     private VillagerNavigationTargets() {
     }
 
+    private static String pathTask() {
+        return "helper/" + PerformanceTimingCounters.callerOutside(VillagerNavigationTargets.class);
+    }
+
     /**
      * Finds a path-reachable block near {@code desired}. The search is deliberately
      * bounded because callers use it only when a movement goal starts or retries.
@@ -55,6 +59,7 @@ public final class VillagerNavigationTargets {
             }
             Path exactPath = PerformanceTimingCounters.measurePathPlan(
                     PerformanceTimingCounters.Operation.MOVEMENT_HELPER_PATH_PLAN_ATTEMPT,
+                    VillagerNavigationTargets::pathTask,
                     () -> navigation.createPath(desired, 0));
             if (exactPath != null) {
                 PerformanceTimingCounters.recordEvent(
@@ -95,6 +100,7 @@ public final class VillagerNavigationTargets {
             // endpoint that is not usable by the interaction goal.
             Path path = PerformanceTimingCounters.measurePathPlan(
                     PerformanceTimingCounters.Operation.MOVEMENT_HELPER_PATH_PLAN_ATTEMPT,
+                    VillagerNavigationTargets::pathTask,
                     () -> navigation.createPath(candidate, 0));
             if (path != null) {
                 PerformanceTimingCounters.recordEvent(

@@ -576,6 +576,30 @@ public final class MovementRequestManager {
         return requireActiveState(villager, handle).ownedWalkTarget;
     }
 
+    /**
+     * Names the task behind a walk target for path timing: the Brain behavior or movement request
+     * that published it, otherwise the walker's profession and current activity.
+     */
+    public static String pathTaskOf(Mob mob, WalkTarget target) {
+        String owner = BrainMovementIntent.ownerOf(target);
+        if (owner == null && mob instanceof Villager villager) {
+            State state = STATES.get(villager);
+            if (state != null && state.activeHandle != null && state.ownedWalkTarget == target) {
+                owner = state.activeHandle.owner();
+            }
+        }
+        if (owner != null) {
+            return "vanilla/" + owner;
+        }
+        if (mob instanceof Villager villager) {
+            return "vanilla/unclaimed:" + villager.getVillagerData().getProfession().name() + ":"
+                    + villager.getBrain().getActiveNonCoreActivity()
+                    .map(activity -> activity.getName()).orElse("none");
+        }
+        return "vanilla/unclaimed:"
+                + net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).getPath();
+    }
+
     /** Releases all transient ownership when an entity disappears. */
     public static void release(Villager villager) {
         Objects.requireNonNull(villager, "villager");

@@ -86,6 +86,7 @@ public abstract class MoveToTargetSinkMixin {
             Mob mob, WalkTarget target, long gameTime) {
         Path path = PerformanceTimingCounters.measurePathPlan(
                 PerformanceTimingCounters.Operation.MOVEMENT_VANILLA_PATH_PLAN_ATTEMPT,
+                () -> MovementRequestManager.pathTaskOf(mob, target),
                 () -> navigation.createPath(destination, accuracy));
         emeraldCapitalism$requestedDestinationPath = path;
         return path;
@@ -98,6 +99,7 @@ public abstract class MoveToTargetSinkMixin {
             Mob mob, WalkTarget target, long gameTime) {
         Path path = PerformanceTimingCounters.measurePathPlan(
                 PerformanceTimingCounters.Operation.MOVEMENT_VANILLA_PATH_PLAN_ATTEMPT,
+                () -> MovementRequestManager.pathTaskOf(mob, target),
                 () -> navigation.createPath(x, y, z, accuracy));
         emeraldCapitalism$fallbackPathCreated = path != null;
         return path;

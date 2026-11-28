@@ -7,6 +7,7 @@ import com.orangevillager61.emeraldcapitalism.entity.ai.LumberjackWorkBehavior;
 import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerSessionCleanup;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPBlocks;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
+import com.orangevillager61.emeraldcapitalism.util.PerformanceTimingCounters;
 import com.orangevillager61.emeraldcapitalism.world.forestry.FurnacePool;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
@@ -193,6 +194,37 @@ public final class LumberjackGameTests {
                         "the diagonal neighbour was cut");
             }
         });
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = BATCH, timeoutTicks = 1_800)
+    public static void pathPlansAreTimedUnderTheLumberjackTaskThatAskedForThem(GameTestHelper helper) {
+        prepareWork(helper);
+        PerformanceTimingCounters.EventCountingScope counting =
+                PerformanceTimingCounters.beginEventCountingScope();
+        // Closed on a timeout too, so a failure cannot leave counting on for other tests.
+        helper.runAfterDelay(1_790, counting::close);
+        String selection = "helper/LumberjackWorkBehavior.findReachableTreeApproach";
+        String walk = "vanilla/emeraldcapitalism:lumberjack_work";
+        long selectionBefore = pathCalls(selection);
+        long walkBefore = pathCalls(walk);
+        buildTree(helper, TREE_BASE, 3);
+        lumberjack(helper, 15, 1, 3);
+
+        helper.succeedWhen(() -> {
+            helper.assertTrue(pathCalls(selection) > selectionBefore,
+                    "choosing a tree was not timed under its method: "
+                            + PerformanceTimingCounters.pathTaskSnapshot().keySet());
+            helper.assertTrue(pathCalls(walk) > walkBefore,
+                    "walking to the tree was not timed under the lumberjack's walk target: "
+                            + PerformanceTimingCounters.pathTaskSnapshot().keySet());
+            counting.close();
+        });
+    }
+
+    private static long pathCalls(String task) {
+        PerformanceTimingCounters.Snapshot snapshot =
+                PerformanceTimingCounters.pathTaskSnapshot().get(task);
+        return snapshot == null ? 0L : snapshot.calls();
     }
 
     // ------------------------------------------------------------------ trees that are left alone

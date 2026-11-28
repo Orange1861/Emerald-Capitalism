@@ -31,6 +31,7 @@ final class ZombieVillagerSunSafety {
 
         Path path = PerformanceTimingCounters.measurePathPlan(
                 PerformanceTimingCounters.Operation.MOVEMENT_HELPER_PATH_PLAN_ATTEMPT,
+                () -> "helper/ZombieVillagerSunSafety",
                 () -> zombieVillager.getNavigation().createPath(target, 1));
         if (path != null) {
             PerformanceTimingCounters.recordEvent(
