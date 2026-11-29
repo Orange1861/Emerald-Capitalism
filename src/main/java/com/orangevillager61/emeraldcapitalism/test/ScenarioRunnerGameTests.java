@@ -6,7 +6,8 @@ import com.orangevillager61.emeraldcapitalism.EmeraldCapitalism;
 import com.orangevillager61.emeraldcapitalism.scenario.MixedVillageScene;
 import com.orangevillager61.emeraldcapitalism.scenario.MixedVillageScene.Actor;
 import com.orangevillager61.emeraldcapitalism.scenario.MixedVillageScene.Checkpoint;
-import com.orangevillager61.emeraldcapitalism.scenario.MixedVillageScene.Status;
+import com.orangevillager61.emeraldcapitalism.scenario.Scenario;
+import com.orangevillager61.emeraldcapitalism.scenario.Scenario.Status;
 import com.orangevillager61.emeraldcapitalism.scenario.ScenarioCommand;
 import com.orangevillager61.emeraldcapitalism.scenario.ScenarioRunner;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
@@ -71,7 +72,7 @@ public final class ScenarioRunnerGameTests {
         BlockPos centre = helper.absolutePos(new BlockPos(half, 1, half));
         MixedVillageScene scene;
         try {
-            scene = ScenarioRunner.load(helper.getLevel(), centre, MixedVillageScene.ID);
+            scene = (MixedVillageScene) ScenarioRunner.load(helper.getLevel(), centre, MixedVillageScene.ID);
         } catch (ScenarioRunner.ScenarioException exception) {
             helper.fail("load failed: " + exception.getMessage());
             return;
@@ -163,6 +164,113 @@ public final class ScenarioRunnerGameTests {
                 });
             });
         });
+    }
+
+    /** One action of a job scene, taken once {@code after} has passed. */
+    private record Step(String after, String action) {
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_banker", timeoutTicks = 6_000)
+    public static void bankerSceneTakesTheJobHoldsItAndRests(GameTestHelper helper) {
+        runJobScene(helper, "banker_work", List.of(new Step("work", "panic"), new Step("panic", "calm"),
+                new Step("calm", "rest")), "rest", "employed");
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_small_tree", timeoutTicks = 3_000)
+    public static void smallTreeSceneIsFelledKeptAndReplanted(GameTestHelper helper) {
+        runJobScene(helper, "lumberjack_small_tree", List.of(), "replanted", "felled", "logs_kept");
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_tall_tree", timeoutTicks = 6_000)
+    public static void tallTreeSceneIsFelledKeptAndReplanted(GameTestHelper helper) {
+        runJobScene(helper, "lumberjack_tall_tree", List.of(), "replanted", "felled", "logs_kept");
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_tree_panic", timeoutTicks = 8_000)
+    public static void interruptedTreeSceneIsStillFinished(GameTestHelper helper) {
+        runJobScene(helper, "lumberjack_tall_tree", List.of(new Step("midway", "panic"),
+                new Step("panic", "calm")), "replanted", "felled", "logs_kept");
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_shared_furnace", timeoutTicks = 8_000)
+    public static void sharedFurnaceSceneRecoversFromARemovedFurnace(GameTestHelper helper) {
+        runJobScene(helper, "lumberjack_shared_furnace", List.of(new Step("claimed", "remove_furnace"),
+                new Step("removed", "restore_furnace")), "recovered", "claimed");
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_furnace_batches", timeoutTicks = 10_000)
+    public static void sharedFurnaceSceneServesEveryLumberjack(GameTestHelper helper) {
+        runJobScene(helper, "lumberjack_shared_furnace", List.of(), "all_batches", "claimed");
+    }
+
+    /** Loads and starts a scene, takes each step in turn, and requires the named checkpoints. */
+    private static void runJobScene(GameTestHelper helper, String id, List<Step> steps, String last,
+                                    String... alsoPassed) {
+        long previousDayTime = helper.getLevel().getDayTime();
+        BlockPos centre = helper.absolutePos(new BlockPos(MixedVillageScene.SIZE / 2, 1,
+                MixedVillageScene.SIZE / 2));
+        Scenario scene;
+        try {
+            scene = ScenarioRunner.load(helper.getLevel(), centre, id);
+        } catch (ScenarioRunner.ScenarioException exception) {
+            helper.fail("load failed: " + exception.getMessage());
+            return;
+        }
+        Runnable finish = () -> {
+            try {
+                ScenarioRunner.reset();
+            } catch (ScenarioRunner.ScenarioException ignored) {
+                // Already reset by an earlier failure path.
+            }
+            helper.getLevel().setDayTime(previousDayTime);
+        };
+        try {
+            ScenarioRunner.start();
+        } catch (ScenarioRunner.ScenarioException exception) {
+            finish.run();
+            helper.fail("start failed: " + exception.getMessage());
+            return;
+        }
+        nextStep(helper, scene, steps, 0, last, List.of(alsoPassed), finish);
+    }
+
+    private static void nextStep(GameTestHelper helper, Scenario scene, List<Step> steps, int index,
+                                 String last, List<String> alsoPassed, Runnable finish) {
+        String checkpoint = index < steps.size() ? steps.get(index).after() : last;
+        awaitCheckpoint(helper, scene, checkpoint, finish, () -> {
+            if (index < steps.size()) {
+                if (act(helper, finish, steps.get(index).action(), null)) {
+                    nextStep(helper, scene, steps, index + 1, last, alsoPassed, finish);
+                }
+                return;
+            }
+            String result = String.join(" | ", scene.result());
+            EmeraldCapitalism.LOGGER.info("[ECAP][Scenario] RESULT {}", result);
+            boolean passed = alsoPassed.stream().allMatch(name -> scene.status(name) == Status.PASS);
+            finish.run();
+            if (!passed) {
+                failWithDetail(helper, result, "");
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    private static void awaitCheckpoint(GameTestHelper helper, Scenario scene, String checkpoint,
+                                        Runnable finish, Runnable next) {
+        Status status = scene.status(checkpoint);
+        if (status == Status.PASS) {
+            next.run();
+            return;
+        }
+        if (status != Status.WAITING) {
+            String result = String.join(" | ", scene.result());
+            String actors = String.join(" | ", scene.inspect(null));
+            finish.run();
+            failWithDetail(helper, scene.id() + " " + checkpoint + " " + status + ": " + result, actors);
+            return;
+        }
+        helper.runAfterDelay(POLL_TICKS, () -> awaitCheckpoint(helper, scene, checkpoint, finish, next));
     }
 
     private static boolean act(GameTestHelper helper, Runnable finish, String action, Player player) {

@@ -61,7 +61,7 @@ public final class ScenarioCommand {
                 .then(Commands.literal("action")
                         .then(Commands.argument("id", StringArgumentType.word())
                                 .suggests((context, builder) ->
-                                        SharedSuggestionProvider.suggest(MixedVillageScene.ACTIONS, builder))
+                                        SharedSuggestionProvider.suggest(loadedActions(), builder))
                                 .executes(context -> {
                                     CommandSourceStack source = context.getSource();
                                     String id = StringArgumentType.getString(context, "id");
@@ -83,6 +83,11 @@ public final class ScenarioCommand {
                 }))));
         StateReloadScenarioCommand.register(dispatcher);
         return true;
+    }
+
+    private static List<String> loadedActions() {
+        Scenario scene = ScenarioRunner.active();
+        return scene == null ? List.of() : scene.actions();
     }
 
     private static Entity entity(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {

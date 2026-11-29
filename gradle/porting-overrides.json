@@ -27,6 +27,8 @@
         "src/main/resources/assets/emeraldcapitalism/items/abandoned_vault_map.json",
         "src/main/resources/assets/emeraldcapitalism/items/bank.json",
         "src/main/resources/assets/emeraldcapitalism/items/compacted_rotten_flesh.json",
+        "src/main/resources/assets/emeraldcapitalism/items/dirt_path_slab.json",
+        "src/main/resources/assets/emeraldcapitalism/items/dirt_path_stairs.json",
         "src/main/resources/assets/emeraldcapitalism/items/emerald_chest.json",
         "src/main/resources/assets/emeraldcapitalism/items/emerald_door.json",
         "src/main/resources/assets/emeraldcapitalism/items/emerald_golem_spawn_egg.json",
@@ -46,7 +48,8 @@
         "src/main/resources/assets/emeraldcapitalism/items/village_manager.json",
         "src/main/resources/assets/emeraldcapitalism/items/village_map.json",
         "src/main/resources/assets/emeraldcapitalism/items/zombie_face.json",
-        "src/main/resources/assets/emeraldcapitalism/textures/entity/bed/emerald_green_bed.png"
+        "src/main/resources/assets/emeraldcapitalism/textures/entity/bed/emerald_green_bed.png",
+        "src/main/resources/data/minecraft/tags/point_of_interest_type/acquirable_job_site.json"
       ]
     },
     "1.21.11": { "overrides": ["src/main/resources/pack.mcmeta"] },
