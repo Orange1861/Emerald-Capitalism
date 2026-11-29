@@ -1,5 +1,11 @@
 # Step 6 ledger: lumberjack on the Brain
 
+**Complete (developer decision, 2026-11-28).** The developer marked steps 5 and 6 complete. Rows
+below keep the status the evidence supports. No result records an in-game check of the changes made
+after the developer's check (the task lifecycle, inventory room, tree chaining, and bank rules). The
+scenario scenes listed as missing below were built in step 7. Text that calls the gate open, or the
+code uncompiled, is history.
+
 Step 6 of the foundation-first order in
 [`navigation-refactor-implementation.md`](../../plans/navigation-refactor-implementation.md)
 delivers Phase 17: the lumberjack's whole job as one Brain-owned task, on the step 5 claim

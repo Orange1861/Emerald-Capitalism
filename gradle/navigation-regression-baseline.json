@@ -3,14 +3,14 @@
   "description": "Exact Phase 1 navigation regression baseline. These failures are expected only as explicitly assigned later-phase gameplay work; any set difference requires review.",
   "targets": {
     "1.21.1": {
-      "staticGameTestsDiscovered": 333,
-      "gameTestsExecuted": 331,
-      "discoveredTestsSha256": "87aa6c02ff53202f1d5a7e7d286f96e2362b1936f6154c4bf1458a0b5384d862"
+      "staticGameTestsDiscovered": 385,
+      "gameTestsExecuted": 383,
+      "discoveredTestsSha256": "4daa661d425371a21c21f862129cc0be0596c01a53cc7c8c5b9b6c00d774e16e"
     },
     "1.21.4": {
-      "staticGameTestsDiscovered": 333,
-      "gameTestsExecuted": 331,
-      "discoveredTestsSha256": "87aa6c02ff53202f1d5a7e7d286f96e2362b1936f6154c4bf1458a0b5384d862"
+      "staticGameTestsDiscovered": 385,
+      "gameTestsExecuted": 383,
+      "discoveredTestsSha256": "4daa661d425371a21c21f862129cc0be0596c01a53cc7c8c5b9b6c00d774e16e"
     }
   },
   "expectedGameplayFailures": [
@@ -26,15 +26,11 @@
     {"target": "1.21.1", "suite": "mixin-audit-baseline", "test": "normalvillagerblockedtopexitcancelsandreplanswithoutcollision", "owningPhase": 14, "owner": "route capabilities and ladders"},
     {"target": "1.21.4", "suite": "runtime-gametest", "test": "contestedgovernormaykillbankemployeewithoutvillageopinionpenalty", "owningPhase": 18, "owner": "mayor following and civic work"},
     {"target": "1.21.4", "suite": "runtime-gametest", "test": "malformedbankstatefailsloudly", "owningPhase": 19, "owner": "banker and inventory-bank work"},
-    {"target": "1.21.4", "suite": "runtime-gametest", "test": "unemployedvillagerreachesthebankworksideandbecomesabankerunaided", "owningPhase": 19, "owner": "banker and inventory-bank work"},
-    {"target": "1.21.4", "suite": "runtime-gametest", "test": "normalfarmerharvestsandreplantsmaturewheat", "owningPhase": 15, "owner": "farmer crop and pumpkin work"},
     {"target": "1.21.4", "suite": "runtime-gametest", "test": "normalvillageraidescendsladderandcompleteslowerwork", "owningPhase": 14, "owner": "route capabilities and ladders"},
     {"target": "1.21.4", "suite": "runtime-gametest", "test": "twonormalvillagerscontendforoneladderandoneworktarget", "owningPhase": 14, "owner": "route capabilities and ladders"},
     {"target": "1.21.4", "suite": "runtime-gametest", "test": "normalvillagerblockedtopexitcancelsandreplanswithoutcollision", "owningPhase": 14, "owner": "route capabilities and ladders"},
     {"target": "1.21.4", "suite": "mixin-audit-baseline", "test": "contestedgovernormaykillbankemployeewithoutvillageopinionpenalty", "owningPhase": 18, "owner": "mayor following and civic work"},
     {"target": "1.21.4", "suite": "mixin-audit-baseline", "test": "malformedbankstatefailsloudly", "owningPhase": 19, "owner": "banker and inventory-bank work"},
-    {"target": "1.21.4", "suite": "mixin-audit-baseline", "test": "unemployedvillagerreachesthebankworksideandbecomesabankerunaided", "owningPhase": 19, "owner": "banker and inventory-bank work"},
-    {"target": "1.21.4", "suite": "mixin-audit-baseline", "test": "normalfarmerharvestsandreplantsmaturewheat", "owningPhase": 15, "owner": "farmer crop and pumpkin work"},
     {"target": "1.21.4", "suite": "mixin-audit-baseline", "test": "normalvillageraidescendsladderandcompleteslowerwork", "owningPhase": 14, "owner": "route capabilities and ladders"},
     {"target": "1.21.4", "suite": "mixin-audit-baseline", "test": "twonormalvillagerscontendforoneladderandoneworktarget", "owningPhase": 14, "owner": "route capabilities and ladders"},
     {"target": "1.21.4", "suite": "mixin-audit-baseline", "test": "normalvillagerblockedtopexitcancelsandreplanswithoutcollision", "owningPhase": 14, "owner": "route capabilities and ladders"}

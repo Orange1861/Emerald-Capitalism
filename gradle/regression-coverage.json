@@ -104,6 +104,12 @@
       "gameTests": [
         "scenariorunnergametests.mixedvillagekeepsvanillaworkmeetrestpanicandtrade",
         "scenariorunnergametests.scenariocommandsareregisteredonlyoutsideproduction",
+        "scenariorunnergametests.bankerscenetakesthejobholdsitandrests",
+        "scenariorunnergametests.smalltreesceneisfelledkeptandreplanted",
+        "scenariorunnergametests.talltreesceneisfelledkeptandreplanted",
+        "scenariorunnergametests.interruptedtreesceneisstillfinished",
+        "scenariorunnergametests.sharedfurnacescenerecoversfromaremovedfurnace",
+        "scenariorunnergametests.sharedfurnacesceneserveseverylumberjack",
         "boatavoidanceintentgametests.boatavoidancenaturallywalksawayandleavesnointentbehind",
         "boatavoidanceintentgametests.stoppedboatavoidancecannoteraseanewerwalktarget",
         "boatavoidanceintentgametests.boatavoidancereplacesitstargetwhentheboatmoves",

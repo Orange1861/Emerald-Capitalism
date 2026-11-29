@@ -386,6 +386,12 @@ steps 5 and 6 are implemented separately but their gates close together.
 
 **Step 5 status (2026-11-16).** The task stages, the claim ledger, the furnace claim and pool, and the farmer bank-employment exclusion are built; the ledger is [`docs/qa/navigation/step-5-claim-contract.md`](../qa/navigation/step-5-claim-contract.md). Still open, and owned by the steps named there: the farmer lease generation and the attached-pumpkin claim (step 9), and retry policy inside a task (step 6). The gate closes with step 6.
 
+**Steps 5 and 6 complete (developer decision, 2026-11-28).** The developer marked both steps
+complete. This closes their gates with these items not proven: the order between tree and furnace
+claims in gameplay (A.1), which no lumberjack task exercises; the farmer claim rows (P11.5, P11.9
+and the farmer part of P11.8), which move to step 9; and an in-game check of the changes made after
+the developer's check, which no result records. The history before that decision follows.
+
 **Steps 5 and 6 status (2026-11-28).** The lumberjack runs on the Brain with village tree claims,
 village sapling spots and the furnace pool; automated tests pass on 1.21.1 and 1.21.4 apart from the
 five baseline failures, and the developer reports the in-game checks good. Both gates **stay open**:
@@ -403,6 +409,11 @@ under "Working rules", writes a one-page "how to add a villager job" recipe
 from what steps 3–6 needed, and re-estimates Stage 2. The recipe is package B1;
 step 7 is not done until it exists, and every later step is not done until the
 recipe has been updated for it.
+
+**Step 7 status (2026-11-28).** The banker and lumberjack scenes run in the standing check, the
+recipe is [`docs/adding-a-villager-job.md`](../adding-a-villager-job.md), and Stage 2 is
+re-estimated below. The developer's in-game run of the scenes is outstanding; see the
+[step 7 ledger](../qa/navigation/step-7-lock-in.md).
 
 ### Stage 2 — Everything else
 
@@ -425,6 +436,26 @@ re-estimated at step 7.
 | 15 | Retire the legacy movement stack. | 22 | Medium | `MovementRequestManager`, `VillagerMovementRequestBinding`, the snapshot logic in `MoveToTargetSinkMixin`, `VillagerBehaviorRegistry`, and all villager goal injection. | B1 final form and scanner enforcement. B4 repeat capture. |
 | 16 | Measure and trim. | 23 | Small | Scans and replans the measurements show are wasted. | B2 full-scan state move. |
 | 17 | Cross-version release validation. | 24 | Small | The expected-failure baseline. | Before: C2. |
+
+**Re-estimate at step 7 (2026-11-28).** The sizes in the table stand, with the notes below. Line
+counts are the files each step replaces, as they are now.
+
+| Step | Lines touched | Size | What changes the estimate |
+| ---: | ---: | --- | --- |
+| 8 | about 960 in three behaviors | Small | Begging also needs its two fixes and new placements. |
+| 9 | about 1,270 in four goals, plus the farm queue split | Large | Split into crops with farmland, then pumpkins with bread, each with its own in-game check. |
+| 10 | not measured | Small | Unchanged. |
+| 11 | about 1,130 in the climb mixin, gate behavior, and ladder claims | Large | Least certain: three natural ladder tests have never passed. |
+| 12 | about 1,070 in two goals | Medium | Door repair is most of it. |
+| 13 | about 710 in one goal, plus the bank split | Medium | Must keep the lumberjack rules added in step 6: no visit with a tree held or a furnace loading, a worthwhile daily load, and the charcoal reserve. |
+| 14 | about 1,080 in two goals | Medium | Unchanged. |
+| 15 | about 1,300 deleted | Medium | Unchanged. |
+| 16 | measurement first | Small | Unchanged. |
+| 17 | release checks | Small | The intermittent banker panic and mixed-village tests must be diagnosed. |
+
+Step 6 showed that the first passing build is not the end of a job step: 18 later commits touched
+the lumberjack before the work in this branch settled, most from in-game checks. Plan at least one
+round of developer-check fixes for every Medium step and more for every Large one.
 
 Notes on individual steps:
 

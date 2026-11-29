@@ -1,5 +1,10 @@
 # Step 5 ledger: task stages and the claim contract
 
+**Complete (developer decision, 2026-11-28).** The developer marked steps 5 and 6 complete. The
+rows below keep the status the evidence supports: A.1 stays unproven in gameplay and is accepted as
+is; P11.5, P11.9 and the farmer part of P11.8 move to step 9. Text below that calls the gate open
+is history.
+
 Step 5 of the foundation-first order in
 [`navigation-refactor-implementation.md`](../../plans/navigation-refactor-implementation.md)
 delivers Phase 11 plus its 2026-11-10 amendment: one task lifecycle vocabulary, the claim

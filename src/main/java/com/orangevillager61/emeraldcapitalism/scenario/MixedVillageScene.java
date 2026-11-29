@@ -53,7 +53,7 @@ import java.util.UUID;
  * a Brain memory, sets a path, claims a POI, or moves a villager. {@link #observe()} and
  * {@link #inspect} only read.
  */
-public final class MixedVillageScene {
+public final class MixedVillageScene implements Scenario {
 
     public static final String ID = "mixed_village";
     /** The pen is {@code SIZE x SIZE} blocks including its glass wall. */
@@ -96,8 +96,6 @@ public final class MixedVillageScene {
             return name().toLowerCase(Locale.ROOT);
         }
     }
-
-    public enum Status { NOT_RUN, WAITING, PASS, FAIL }
 
     /** Actions the run sheet and the GameTest may invoke; each is an ordinary external event. */
     public static final List<String> ACTIONS = List.of("work", "meet", "rest", "panic", "calm", "trade");
@@ -202,7 +200,28 @@ public final class MixedVillageScene {
         level.setBlock(foot.relative(Direction.SOUTH), bed.setValue(BedBlock.PART, BedPart.HEAD), flags);
     }
 
+    @Override
+    public String id() {
+        return ID;
+    }
+
+    @Override
+    public List<String> actions() {
+        return ACTIONS;
+    }
+
+    @Override
+    public Status status(String checkpoint) {
+        for (Checkpoint known : Checkpoint.values()) {
+            if (known.id().equals(checkpoint)) {
+                return status(known);
+            }
+        }
+        return Status.NOT_RUN;
+    }
+
     /** Hands every actor to its own Brain. */
+    @Override
     public void release() {
         for (Actor actor : actors) {
             actor.villager().setNoAi(false);
@@ -210,10 +229,12 @@ public final class MixedVillageScene {
         releasedAt = level.getGameTime();
     }
 
+    @Override
     public boolean released() {
         return releasedAt >= 0L;
     }
 
+    @Override
     public ServerLevel level() {
         return level;
     }
@@ -236,6 +257,7 @@ public final class MixedVillageScene {
      *
      * @return a message for the caller, or null if the action is unknown
      */
+    @Override
     @Nullable
     public String action(String id, @Nullable Player player) {
         long now = level.getGameTime();
@@ -306,6 +328,7 @@ public final class MixedVillageScene {
     }
 
     /** Samples every actor once. Read-only; {@link ScenarioRunner} calls it every 20 ticks. */
+    @Override
     public void observe() {
         if (!released()) {
             return;
@@ -408,6 +431,7 @@ public final class MixedVillageScene {
     }
 
     /** The scenario result: elapsed ticks and each checkpoint's status. Read-only. */
+    @Override
     public List<String> result() {
         List<String> lines = new ArrayList<>();
         long now = level.getGameTime();
@@ -450,6 +474,7 @@ public final class MixedVillageScene {
     }
 
     /** One read-only line per actor, or only for {@code target} when it is an actor. */
+    @Override
     public List<String> inspect(@Nullable UUID target) {
         List<String> lines = new ArrayList<>();
         VillageRegistryData registry = VillageRegistryData.get(level);
@@ -486,6 +511,7 @@ public final class MixedVillageScene {
     }
 
     /** Removes the actors, the hostile, the village record, and every block above the floor. */
+    @Override
     public void reset() {
         if (hostile != null) {
             hostile.discard();
