@@ -451,7 +451,7 @@ counts are the files each step replaces, as they are now.
 | 14 | about 1,080 in two goals | Medium | Unchanged. |
 | 15 | about 1,300 deleted | Medium | Unchanged. |
 | 16 | measurement first | Small | Unchanged. |
-| 17 | release checks | Small | The intermittent banker panic and mixed-village tests must be diagnosed. |
+| 17 | release checks | Small | The intermittent mixed-village and begging tests must be diagnosed. |
 
 Step 6 showed that the first passing build is not the end of a job step: 18 later commits touched
 the lumberjack before the work in this branch settled, most from in-game checks. Plan at least one

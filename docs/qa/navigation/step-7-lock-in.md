@@ -61,8 +61,14 @@ only that `verify-port-setup` and `build` failed: `verifySharedSourceLayout` rej
 A second run of all CI tasks passed every task that must exit 0, including `verify-port-setup` and
 `build`. The validator still failed on two intermittent tests, which are not in the baseline:
 `twobankersholdtheirownbanksworksides` (1.21.1, mixin audit) and
-`panicstopsthebankerwalkingtoworkandworkresumes` (1.21.4, GameTest). Their causes are not
-diagnosed, so a CI run can still fail.
+`panicstopsthebankerwalkingtoworkandworkresumes` (1.21.4, GameTest).
+
+Both, and `panicstopsthebankerattheworksideandworkresumes`, were then traced to test setup and
+fixed. The fleeing banker could leave the pillager's sensing range and calm down, so the pillager now
+follows it. A test banker could stroll out of its village before its work schedule applied, so test
+bankers now start in the work activity. A third run of all CI tasks then passed the validator with no
+errors: both targets failed only the five baseline tests. Separately, one run during diagnosis saw
+`starvingvillagerbegsandreceivesfood` fail once on 1.21.1; it is not diagnosed.
 
 ## Developer run sheet for M7.1
 
