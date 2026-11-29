@@ -23,6 +23,7 @@ import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.entity.schedule.Schedule;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -43,6 +44,8 @@ public final class BankerActivityPriorityGameTests {
     private static final long BELL_TIME = 9_200L;
     private static final long REST_TIME = 13_000L;
     private static final int ARRIVAL_LIMIT = 500;
+    /** Inside the 15 blocks at which a villager still senses a pillager. */
+    private static final double THREAT_LEASH = 12.0D;
 
     private BankerActivityPriorityGameTests() {
     }
@@ -76,9 +79,7 @@ public final class BankerActivityPriorityGameTests {
         // Fixture: the village's meeting point, which would pull an ordinary villager to the bell.
         site.banker().getBrain().setMemory(MemoryModuleType.MEETING_POINT,
                 GlobalPos.of(helper.getLevel().dimension(), helper.absolutePos(new BlockPos(17, 1, 17))));
-        // A freshly built Brain keeps vanilla's schedule for up to 20 ticks until the reconcile runs
-        // and may finish a MEET stroll first, so the hold is judged once the banker has been
-        // working at the work side for 40 ticks in a row.
+        // The hold is judged once the banker has been working at the work side for 40 ticks in a row.
         int[] steady = {0};
         until(run, ARRIVAL_LIMIT, () -> {
             boolean working = atWorkSide(helper, site) && site.banker().getBrain().isActive(Activity.WORK);
@@ -97,13 +98,13 @@ public final class BankerActivityPriorityGameTests {
     }
 
     /** Natural AI: panic while the banker is walking to the work side. */
-    @GameTest(template = "empty_20x3x20", batch = "ecap_banker_activity", timeoutTicks = 1_500)
+    @GameTest(template = "empty_20x3x20", batch = "ecap_banker_activity_panic_walking", timeoutTicks = 1_500)
     public static void panicStopsTheBankerWalkingToWorkAndWorkResumes(GameTestHelper helper) {
         panicScenario(helper, false);
     }
 
     /** Natural AI: panic while the banker is standing at the work side. */
-    @GameTest(template = "empty_20x3x20", batch = "ecap_banker_activity", timeoutTicks = 1_500)
+    @GameTest(template = "empty_20x3x20", batch = "ecap_banker_activity_panic_at_side", timeoutTicks = 1_500)
     public static void panicStopsTheBankerAtTheWorkSideAndWorkResumes(GameTestHelper helper) {
         panicScenario(helper, true);
     }
@@ -129,7 +130,10 @@ public final class BankerActivityPriorityGameTests {
                     "the banker did not panic at the hostile", () ->
                     afterActivityChange(run, () -> {
                         double startDistance = banker.distanceTo(pillager);
-                        during(run, 60, () -> interruptionViolation(banker), () -> {
+                        during(run, 60, () -> {
+                            keepThreatSensed(banker, pillager);
+                            return interruptionViolation(banker);
+                        }, () -> {
                         if (banker.distanceTo(pillager) < startDistance + 1.5D) {
                             run.fail("the banker did not run from the hostile: distance " + startDistance + " -> "
                                     + banker.distanceTo(pillager) + ", walkTarget="
@@ -149,6 +153,19 @@ public final class BankerActivityPriorityGameTests {
                 ? () -> atWorkSide(helper, site)
                 : () -> bankerOwnsWalkTarget(site.banker());
         until(run, ARRIVAL_LIMIT, checkpoint, "the banker never reached the panic checkpoint", threat);
+    }
+
+    /**
+     * A fleeing banker can get far enough from the held pillager to calm down and rightly go back
+     * to work. The pillager follows at {@link #THREAT_LEASH} so the interruption lasts for the
+     * whole check.
+     */
+    private static void keepThreatSensed(Villager banker, Pillager pillager) {
+        Vec3 away = pillager.position().subtract(banker.position());
+        if (away.length() > THREAT_LEASH) {
+            Vec3 follow = banker.position().add(away.normalize().scale(THREAT_LEASH));
+            pillager.moveTo(follow.x, follow.y, follow.z, 0.0F, 0.0F);
+        }
     }
 
     /**
@@ -179,8 +196,8 @@ public final class BankerActivityPriorityGameTests {
         until(run, 120, () -> banker.getBrain().isActive(Activity.WORK), "the banker never started working", () -> {
             Pillager bankerThreat = heldPillager(helper, 4, 10);
             Pillager controlThreat = heldPillager(helper, 4, 4);
-            net.minecraft.world.phys.Vec3 bankerStart = banker.position();
-            net.minecraft.world.phys.Vec3 controlStart = control.position();
+            Vec3 bankerStart = banker.position();
+            Vec3 controlStart = control.position();
             boolean[] panicked = {false, false};
             during(run, 100, () -> {
                 panicked[0] |= banker.getBrain().isActive(Activity.PANIC);

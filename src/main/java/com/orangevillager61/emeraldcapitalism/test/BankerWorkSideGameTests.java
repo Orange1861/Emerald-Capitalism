@@ -1,6 +1,7 @@
 package com.orangevillager61.emeraldcapitalism.test;
 
 import com.mojang.datafixers.util.Pair;
+import com.orangevillager61.emeraldcapitalism.behavior.BankerSchedule;
 import com.orangevillager61.emeraldcapitalism.behavior.BankerWorkSideBehavior;
 import com.orangevillager61.emeraldcapitalism.behavior.BrainMovementIntent;
 import com.orangevillager61.emeraldcapitalism.block.BankBlock;
@@ -26,6 +27,7 @@ import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
+import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -296,7 +298,7 @@ public final class BankerWorkSideGameTests {
         Villager villager = site.banker();
         villager.setNoAi(true);
         // The behavior ends itself outside the WORK activity (the Brain does not stop it).
-        villager.getBrain().setActiveActivityIfPossible(net.minecraft.world.entity.schedule.Activity.WORK);
+        villager.getBrain().setActiveActivityIfPossible(Activity.WORK);
         Behavior<Villager> behavior = new BankerWorkSideBehavior();
         long now = level.getGameTime();
 
@@ -398,7 +400,10 @@ public final class BankerWorkSideGameTests {
         return employ(helper, bank, bankPos, bankerLocal, minX, maxX);
     }
 
-    /** Fixture setup only: the village, its bank, and an employed banker with an ordinary Brain. */
+    /**
+     * Fixture setup only: the village, its bank, and an employed banker with an ordinary Brain
+     * that starts in its WORK activity. The caller sets a working day time first.
+     */
     static Site employ(GameTestHelper helper, BankBlockEntity bank, BlockPos bankPos,
                                BlockPos bankerLocal, int minX, int maxX) {
         ServerLevel level = helper.getLevel();
@@ -418,6 +423,11 @@ public final class BankerWorkSideGameTests {
         banker.setVillagerXp(1);
         banker.refreshBrain(level);
         banker.getBrain().setMemory(MemoryModuleType.JOB_SITE, GlobalPos.of(level.dimension(), bankPos));
+        // The rebuilt Brain is IDLE because JOB_SITE was not set yet, and would stay so for up to
+        // 20 ticks. An idle stroll can leave these small village bounds, where the work-side
+        // behavior never starts.
+        BankerSchedule.apply(banker);
+        banker.getBrain().setActiveActivityIfPossible(Activity.WORK);
         village.addMember(new VillagerPOIRecord(
                 banker.getUUID(), banker.getName().getString(),
                 ECAPVillagerProfessions.BANKER.get().name(), null, null, null, banker.getHealth(),
