@@ -213,6 +213,17 @@ public final class ScenarioRunnerGameTests {
         runJobScene(helper, "lumberjack_shared_furnace", List.of(), "all_batches", "claimed");
     }
 
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_farmer_crops", timeoutTicks = 5_000)
+    public static void farmerCropSceneHarvestsReplantsAndRepairs(GameTestHelper helper) {
+        runJobScene(helper, "farmer_crops", List.of(), "drained", "harvested", "replanted", "repaired");
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_farmer_crops_panic", timeoutTicks = 9_000)
+    public static void interruptedFarmerCropSceneIsStillFinished(GameTestHelper helper) {
+        runJobScene(helper, "farmer_crops", List.of(new Step("midway", "panic"), new Step("panic", "calm")),
+                "drained", "harvested", "replanted", "repaired");
+    }
+
     @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_begging_reachable", timeoutTicks = 4_000)
     public static void beggingSceneSharesFoodOnce(GameTestHelper helper) {
         runJobScene(helper, "begging_reachable", List.of(), "once", "tried", "transferred");

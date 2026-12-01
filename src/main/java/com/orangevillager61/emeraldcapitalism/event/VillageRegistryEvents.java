@@ -9,10 +9,8 @@ import com.orangevillager61.emeraldcapitalism.entity.EmeraldGolem;
 import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerBreadConversionGoal;
 import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerInventoryBankGoal;
 import com.orangevillager61.emeraldcapitalism.entity.ai.HarvestPumpkinGoal;
-import com.orangevillager61.emeraldcapitalism.entity.ai.HarvestQueuedCropGoal;
 import com.orangevillager61.emeraldcapitalism.entity.ai.EmeraldSmithProcessorGoal;
 import com.orangevillager61.emeraldcapitalism.entity.ai.EmeraldSmithGolemConstructionGoal;
-import com.orangevillager61.emeraldcapitalism.entity.ai.ReplenishFarmlandGoal;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MayorDoorRepairGoal;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MayorFollowGovernorCandidateGoal;
 import com.orangevillager61.emeraldcapitalism.behavior.InteractWithFenceGateBehavior;
@@ -46,6 +44,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FarmBlock;
+import net.minecraft.world.level.block.StemBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.feature.configurations.TreeConfiguration;
 import net.minecraft.world.phys.AABB;
@@ -184,6 +183,14 @@ public class VillageRegistryEvents {
         }
 
         BlockPos pos = event.getPos();
+        if (event.getState().getBlock() instanceof StemBlock) {
+            // A pumpkin stem that just attached has grown its fruit beside it.
+            VillageRecord stemVillage = VillageRegistryData.get(level).getVillageFor(pos);
+            if (stemVillage != null) {
+                stemVillage.farmWork().noteStemGrowth(level, pos, level.getGameTime());
+            }
+            return;
+        }
         // Post carries the authoritative state produced by the growth tick.
         // Use it instead of depending on the block-state visibility timing of
         // another level hook; the queue is validated against the live state
@@ -485,19 +492,6 @@ public class VillageRegistryEvents {
         if (!hasBreadConversionGoal) {
             villager.goalSelector.addGoal(FarmerBreadConversionGoal.GOAL_PRIORITY,
                     new FarmerBreadConversionGoal(villager));
-        }
-
-        boolean hasFarmlandRepairGoal = villager.goalSelector.getAvailableGoals().stream()
-                .anyMatch(g -> g.getGoal() instanceof ReplenishFarmlandGoal);
-        if (!hasFarmlandRepairGoal) {
-            villager.goalSelector.addGoal(4, new ReplenishFarmlandGoal(villager));
-        }
-
-        boolean hasQueuedCropHarvestGoal = villager.goalSelector.getAvailableGoals().stream()
-                .anyMatch(g -> g.getGoal() instanceof HarvestQueuedCropGoal);
-        if (!hasQueuedCropHarvestGoal) {
-            villager.goalSelector.addGoal(HarvestQueuedCropGoal.GOAL_PRIORITY,
-                    new HarvestQueuedCropGoal(villager));
         }
 
         boolean hasPumpkinHarvestGoal = villager.goalSelector.getAvailableGoals().stream()

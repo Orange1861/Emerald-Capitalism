@@ -8,6 +8,7 @@ import com.orangevillager61.emeraldcapitalism.attachments.VillagerStatsAttachmen
 import com.orangevillager61.emeraldcapitalism.behavior.AvoidBoatBehavior;
 import com.orangevillager61.emeraldcapitalism.behavior.AvoidZombiePlagueBehavior;
 import com.orangevillager61.emeraldcapitalism.behavior.BegForFoodBehavior;
+import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerWorkBehavior;
 import com.orangevillager61.emeraldcapitalism.behavior.BankAwareAssignProfessionFromJobSite;
 import com.orangevillager61.emeraldcapitalism.behavior.BankAwarePotentialJobSiteBehavior;
 import com.orangevillager61.emeraldcapitalism.behavior.FleeHostileVillagePlayerBehavior;
@@ -132,8 +133,14 @@ public final class VillagerGoalBehaviorGameTests {
                         "reapplying idle integration duplicated begging");
                 helper.assertValueEqual(meetAgain.size(), meet.size(),
                         "reapplying meet integration duplicated begging");
-                helper.assertValueEqual(work.size(), 8,
-                        "work package no longer preserves the vanilla entries plus begging");
+                boolean farmer = profession == VillagerProfession.FARMER;
+                helper.assertValueEqual(work.size(), farmer ? 9 : 8,
+                        "work package no longer preserves the vanilla entries plus begging"
+                                + " and the farmer's own work: " + profession);
+                assertBehavior(helper, work, FarmerWorkBehavior.class, FarmerWorkBehavior.PRIORITY,
+                        farmer ? 1 : 0);
+                assertBehavior(helper, workAgain, FarmerWorkBehavior.class, FarmerWorkBehavior.PRIORITY,
+                        farmer ? 1 : 0);
                 helper.assertValueEqual(workAgain.size(), work.size(),
                         "reapplying work integration duplicated begging");
             }
@@ -497,7 +504,7 @@ public final class VillagerGoalBehaviorGameTests {
             GameTestHelper helper, VillagerProfession profession) {
         List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> work =
                 VillagerGoalPackages.getWorkPackage(profession, 0.5F);
-        helper.assertValueEqual(work.size(), 8,
+        helper.assertValueEqual(work.size(), profession == VillagerProfession.FARMER ? 9 : 8,
                 "representative profession lost a top-level work behavior or begging: " + profession);
         assertBehavior(helper, work, BegForFoodBehavior.class, BEGGING_PRIORITY, 1);
         for (String expected : List.of(

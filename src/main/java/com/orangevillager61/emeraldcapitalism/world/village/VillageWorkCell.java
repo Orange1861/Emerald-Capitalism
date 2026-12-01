@@ -123,6 +123,8 @@ public final class VillageWorkCell {
     private final Key key;
     private final Set<BlockPos> farmlandRepairPositions = new HashSet<>();
     private final Set<BlockPos> matureCropWorkPositions = new HashSet<>();
+    /** Transient: pumpkins are rediscovered from the world, so they are never persisted. */
+    private final Set<BlockPos> attachedPumpkinPositions = new HashSet<>();
     private long workReadySince = Long.MIN_VALUE;
     private long leaseRetryAfter = Long.MIN_VALUE;
     private int leaseFailureCount;
@@ -174,6 +176,14 @@ public final class VillageWorkCell {
         return Collections.unmodifiableSet(matureCropWorkPositions);
     }
 
+    public Set<BlockPos> getAttachedPumpkinPositions() {
+        return Collections.unmodifiableSet(attachedPumpkinPositions);
+    }
+
+    public int getPendingPumpkinCount() {
+        return attachedPumpkinPositions.size();
+    }
+
     public int getPendingRepairCount() {
         return farmlandRepairPositions.size();
     }
@@ -183,7 +193,7 @@ public final class VillageWorkCell {
     }
 
     public int getPendingWorkCount() {
-        return getPendingRepairCount() + getPendingCropWorkCount();
+        return getPendingRepairCount() + getPendingCropWorkCount() + getPendingPumpkinCount();
     }
 
     /** Returns the first queued position, used only as a bounded lease target hint. */
@@ -191,9 +201,12 @@ public final class VillageWorkCell {
         if (!farmlandRepairPositions.isEmpty()) {
             return farmlandRepairPositions.iterator().next();
         }
-        return matureCropWorkPositions.isEmpty()
+        if (!matureCropWorkPositions.isEmpty()) {
+            return matureCropWorkPositions.iterator().next();
+        }
+        return attachedPumpkinPositions.isEmpty()
                 ? null
-                : matureCropWorkPositions.iterator().next();
+                : attachedPumpkinPositions.iterator().next();
     }
 
     public long getWorkReadySince() {
@@ -213,7 +226,8 @@ public final class VillageWorkCell {
     }
 
     public boolean isEmpty() {
-        return farmlandRepairPositions.isEmpty() && matureCropWorkPositions.isEmpty();
+        return farmlandRepairPositions.isEmpty() && matureCropWorkPositions.isEmpty()
+                && attachedPumpkinPositions.isEmpty();
     }
 
     void markWorkReady(long gameTime) {
@@ -318,6 +332,19 @@ public final class VillageWorkCell {
 
     boolean removeMatureCropWork(BlockPos position) {
         return matureCropWorkPositions.remove(Objects.requireNonNull(position, "position"));
+    }
+
+    boolean addAttachedPumpkin(BlockPos position) {
+        requireCellPosition(position);
+        return attachedPumpkinPositions.add(position.immutable());
+    }
+
+    boolean removeAttachedPumpkin(BlockPos position) {
+        return attachedPumpkinPositions.remove(Objects.requireNonNull(position, "position"));
+    }
+
+    void retainAttachedPumpkins(java.util.function.Predicate<BlockPos> keep) {
+        attachedPumpkinPositions.removeIf(keep.negate());
     }
 
     void retainFarmlandRepairs(java.util.function.Predicate<BlockPos> keep) {

@@ -1944,6 +1944,11 @@ public class VillageRecord {
     public record MatureCropVerificationResult(boolean changed, int positionsChecked) {
     }
 
+    /** The farm work queue, claims, and dispatch; new farm callers use this directly. */
+    public VillageFarmWork farmWork() {
+        return farmWork;
+    }
+
     // Farm work queue and farmer dispatch live in VillageFarmWork; these forward to it.
 
     public Set<UUID> getFarmerRoster() {
@@ -1964,6 +1969,10 @@ public class VillageRecord {
 
     public boolean releaseWorkLease(UUID farmerId, BlockPos workPosition) {
         return farmWork.releaseWorkLease(farmerId, workPosition);
+    }
+
+    public boolean releaseFarmerLeases(UUID farmerId) {
+        return farmWork.releaseFarmerLeases(farmerId);
     }
 
     public boolean renewWorkLease(UUID farmerId, BlockPos workPosition, long gameTime) {
