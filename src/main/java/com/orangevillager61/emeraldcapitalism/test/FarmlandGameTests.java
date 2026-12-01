@@ -1,14 +1,16 @@
 package com.orangevillager61.emeraldcapitalism.test;
 
 import com.orangevillager61.emeraldcapitalism.Config;
-import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestManager;
-import com.orangevillager61.emeraldcapitalism.entity.ai.ReplenishFarmlandGoal;
+import com.orangevillager61.emeraldcapitalism.behavior.BrainMovementIntent;
+import com.orangevillager61.emeraldcapitalism.behavior.VillagerGoalPackageIntegration;
+import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerWorkBehavior;
 import com.orangevillager61.emeraldcapitalism.util.PerformanceTimingCounters;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import com.orangevillager61.emeraldcapitalism.world.village.VillagerPOIRecord;
 import com.orangevillager61.emeraldcapitalism.world.villagefarms.VillageFarmSiteSelector;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -17,6 +19,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
+import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FarmBlock;
@@ -25,12 +28,13 @@ import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.Map;
 
 /**
  * NeoForge GameTest class for farmland and door registries, repair queue,
- * ReplenishFarmlandGoal, and event-driven updates.
+ * the farmer work behavior, and event-driven updates.
  */
 @GameTestHolder("emeraldcapitalism")
 @PrefixGameTestTemplate(false)
@@ -268,10 +272,8 @@ public class FarmlandGameTests {
     @GameTest(template = "empty_3x3x3")
     public static void goalNotActivatedForNonFarmer(GameTestHelper helper) {
         Villager villager = helper.spawnWithNoFreeWill(EntityType.VILLAGER, new BlockPos(1, 1, 1));
-        ReplenishFarmlandGoal goal = new ReplenishFarmlandGoal(villager);
-
-        helper.assertFalse(goal.canUse(),
-                "Goal should not activate for non-farmer villager");
+        helper.assertFalse(startsWork(helper, villager),
+                "Farmer work should not start for a non-farmer villager");
 
         helper.succeed();
     }
@@ -291,10 +293,8 @@ public class FarmlandGameTests {
         AABB villageBounds = new AABB(absPos).inflate(50);
         data.getOrCreateVillage(vId, absPos, villageBounds);
 
-        ReplenishFarmlandGoal goal = new ReplenishFarmlandGoal(villager);
-
-        helper.assertFalse(goal.canUse(),
-                "Goal should not activate when repair queue is empty");
+        helper.assertFalse(startsWork(helper, villager),
+                "Farmer work should not start when the repair queue is empty");
 
         helper.succeed();
     }
@@ -393,25 +393,25 @@ public class FarmlandGameTests {
     }
 
     @GameTest(template = "empty_20x3x20", batch = "ecap_farmland_repair_journey", timeoutTicks = 500)
-    public static void farmerSelectorRepairsQueuedFarmlandAfterARealJourney(GameTestHelper helper) {
+    public static void farmerBrainRepairsQueuedFarmlandAfterARealJourney(GameTestHelper helper) {
         boolean previousRepair = Config.enableFarmlandRepair;
-        Map<PerformanceTimingCounters.Operation, PerformanceTimingCounters.Snapshot> before =
-                PerformanceTimingCounters.snapshot();
         PerformanceTimingCounters.EventCountingScope eventScope =
                 PerformanceTimingCounters.beginEventCountingScope();
         FarmlandJourneyProgress progress = new FarmlandJourneyProgress(
-                previousRepair, eventScope, before);
+                previousRepair, eventScope, PerformanceTimingCounters.snapshot());
         try {
             Config.enableFarmlandRepair = true;
             ServerLevel level = helper.getLevel();
+            level.setDayTime(2_500L);
             for (int x = 0; x < 20; x++) {
                 for (int z = 0; z < 20; z++) {
                     helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE.defaultBlockState());
                 }
             }
+            helper.setBlock(new BlockPos(1, 1, 1), Blocks.COMPOSTER.defaultBlockState());
 
-            BlockPos repairPos = helper.absolutePos(new BlockPos(5, 1, 1));
-            helper.setBlock(new BlockPos(5, 1, 1), Blocks.DIRT.defaultBlockState());
+            BlockPos repairPos = helper.absolutePos(new BlockPos(12, 1, 1));
+            helper.setBlock(new BlockPos(12, 1, 1), Blocks.DIRT.defaultBlockState());
             BlockPos center = helper.absolutePos(new BlockPos(2, 1, 1));
             BlockPos boundsMin = helper.absolutePos(new BlockPos(0, 0, 0));
             BlockPos boundsMax = helper.absolutePos(new BlockPos(19, 3, 19));
@@ -424,29 +424,27 @@ public class FarmlandGameTests {
             village.addFarmland(repairPos);
             village.addToRepairQueue(repairPos);
 
-            Villager farmer = helper.spawn(EntityType.VILLAGER, 2, 1, 1);
-            farmer.refreshBrain(level);
+            Villager farmer = helper.spawn(EntityType.VILLAGER, 3, 1, 1);
             farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
+            farmer.refreshBrain(level);
             farmer.setVillagerXp(1);
             farmer.setOnGround(true);
+            farmer.getBrain().setMemory(MemoryModuleType.JOB_SITE,
+                    GlobalPos.of(level.dimension(), helper.absolutePos(new BlockPos(1, 1, 1))));
+            farmer.getBrain().setActiveActivityIfPossible(Activity.WORK);
             village.addMember(new VillagerPOIRecord(
                     farmer.getUUID(), farmer.getName().getString(), "FARMER",
                     null, null, null, farmer.getHealth(), VillagerPOIRecord.Status.ACTIVE,
                     0, level.getGameTime()));
             helper.assertTrue(village.refreshFarmerRoster(farmer),
                     "farmer was not registered with the village roster");
-            farmer.goalSelector.removeAllGoals(ignored -> true);
-            farmer.getBrain().eraseMemory(MemoryModuleType.JOB_SITE);
-            farmer.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
-            farmer.getBrain().eraseMemory(MemoryModuleType.PATH);
-            farmer.getBrain().eraseMemory(MemoryModuleType.LOOK_TARGET);
-            farmer.getBrain().eraseMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE);
-            ReplenishFarmlandGoal repairGoal = new ReplenishFarmlandGoal(farmer);
-            helper.assertTrue(repairGoal.canUse(),
-                    "farmer could not select its registered queued repair position");
-            farmer.goalSelector.addGoal(0, repairGoal);
+            boolean[] publishedByFarmerWork = {false};
+            helper.onEachTick(() -> publishedByFarmerWork[0] |= "emeraldcapitalism:farmer_work".equals(
+                    BrainMovementIntent.ownerOf(farmer.getBrain()
+                            .getMemory(MemoryModuleType.WALK_TARGET).orElse(null))));
             helper.runAfterDelay(1,
-                    () -> awaitFarmlandRepair(helper, farmer, repairPos, village, progress, 450));
+                    () -> awaitFarmlandRepair(helper, farmer, repairPos, village, progress,
+                            publishedByFarmerWork, 450));
             helper.runAfterDelay(490, progress::restore);
         } catch (RuntimeException | Error failure) {
             progress.restore();
@@ -457,18 +455,13 @@ public class FarmlandGameTests {
     private static void awaitFarmlandRepair(GameTestHelper helper, Villager farmer,
                                              BlockPos repairPos, VillageRecord village,
                                              FarmlandJourneyProgress progress,
+                                             boolean[] publishedByFarmerWork,
                                              int remainingTicks) {
         try {
             if (helper.getLevel().getBlockState(repairPos).is(Blocks.FARMLAND)
                     && !village.getRepairQueue().contains(repairPos)) {
-                Map<PerformanceTimingCounters.Operation, PerformanceTimingCounters.Snapshot> after =
-                        PerformanceTimingCounters.snapshot();
-                helper.assertTrue(counterDelta(after, progress.before,
-                                PerformanceTimingCounters.Operation.MOVEMENT_ARRIVAL) >= 1L,
-                        "farmland repair journey did not record an arrival outcome");
-                helper.assertTrue(counterDelta(after, progress.before,
-                                PerformanceTimingCounters.Operation.MOVEMENT_PATH_PLAN_ATTEMPT) >= 1L,
-                        "farmland repair journey did not use MoveToTargetSink path planning");
+                helper.assertTrue(publishedByFarmerWork[0],
+                        "farmland repair did not walk through the farmer work intent");
                 helper.succeed();
                 return;
             }
@@ -476,14 +469,15 @@ public class FarmlandGameTests {
                 progress.restore();
                 helper.fail("farmer did not repair queued farmland after navigating: pos="
                         + farmer.blockPosition() + ", target=" + repairPos + ", block="
-                        + helper.getLevel().getBlockState(repairPos) + ", active="
-                        + MovementRequestManager.activeHandle(farmer) + ", walkTarget="
+                        + helper.getLevel().getBlockState(repairPos) + ", lease="
+                        + village.getWorkCellLeasedTo(farmer.getUUID()) + ", walkTarget="
                         + farmer.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElse(null)
                         + ", path=" + farmer.getBrain().getMemory(MemoryModuleType.PATH).orElse(null));
                 return;
             }
             helper.runAfterDelay(1, () -> awaitFarmlandRepair(
-                    helper, farmer, repairPos, village, progress, remainingTicks - 1));
+                    helper, farmer, repairPos, village, progress, publishedByFarmerWork,
+                    remainingTicks - 1));
         } catch (RuntimeException | Error failure) {
             progress.restore();
             throw failure;
@@ -494,42 +488,28 @@ public class FarmlandGameTests {
         }
     }
 
-    private static long counterDelta(
-            Map<PerformanceTimingCounters.Operation, PerformanceTimingCounters.Snapshot> after,
-            Map<PerformanceTimingCounters.Operation, PerformanceTimingCounters.Snapshot> before,
-            PerformanceTimingCounters.Operation operation) {
-        return after.get(operation).calls() - before.get(operation).calls();
+    private static boolean startsWork(GameTestHelper helper, Villager villager) {
+        ServerLevel level = helper.getLevel();
+        return new FarmerWorkBehavior().tryStart(level, villager, level.getGameTime());
     }
 
     // Goal present in farmer / absent in non-farmer
 
     @GameTest(template = "empty_3x3x3")
-    public static void goalPresentInFarmerGoalSet(GameTestHelper helper) {
-        Villager farmer = helper.spawnWithNoFreeWill(EntityType.VILLAGER, new BlockPos(1, 1, 1));
-        farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
-
-        farmer.goalSelector.addGoal(4, new ReplenishFarmlandGoal(farmer));
-
-        boolean hasGoal = farmer.goalSelector.getAvailableGoals().stream()
-                .anyMatch(g -> g.getGoal() instanceof ReplenishFarmlandGoal);
-
-        helper.assertTrue(hasGoal,
-                "ReplenishFarmlandGoal should be present in farmer's goal set");
-
+    public static void farmerWorkPackageHoldsTheFarmerWorkBehavior(GameTestHelper helper) {
+        helper.assertTrue(VillagerGoalPackageIntegration
+                        .addWorkBehaviors(VillagerProfession.FARMER, List.of()).stream()
+                        .anyMatch(entry -> entry.getSecond() instanceof FarmerWorkBehavior),
+                "the farmer work package does not hold FarmerWorkBehavior");
         helper.succeed();
     }
 
     @GameTest(template = "empty_3x3x3")
-    public static void goalAbsentInNonFarmerGoalSet(GameTestHelper helper) {
-        Villager librarian = helper.spawnWithNoFreeWill(EntityType.VILLAGER, new BlockPos(1, 1, 1));
-        librarian.setVillagerData(librarian.getVillagerData().setProfession(VillagerProfession.LIBRARIAN));
-
-        boolean hasGoal = librarian.goalSelector.getAvailableGoals().stream()
-                .anyMatch(g -> g.getGoal() instanceof ReplenishFarmlandGoal);
-
-        helper.assertFalse(hasGoal,
-                "ReplenishFarmlandGoal should be absent in non-farmer's goal set");
-
+    public static void farmerWorkBehaviorIsAbsentFromNonFarmerWorkPackages(GameTestHelper helper) {
+        helper.assertFalse(VillagerGoalPackageIntegration
+                        .addWorkBehaviors(VillagerProfession.LIBRARIAN, List.of()).stream()
+                        .anyMatch(entry -> entry.getSecond() instanceof FarmerWorkBehavior),
+                "a non-farmer work package holds FarmerWorkBehavior");
         helper.succeed();
     }
 
@@ -550,7 +530,7 @@ public class FarmlandGameTests {
         farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
         helper.assertTrue(farmerVillage.hasMember(farmer.getUUID()),
                 "farmer fixture was not registered in its containing village");
-        helper.assertFalse(new ReplenishFarmlandGoal(farmer).canUse(),
+        helper.assertFalse(startsWork(helper, farmer),
                 "farmer selected repair work owned by another village");
         helper.succeed();
     }
@@ -567,7 +547,7 @@ public class FarmlandGameTests {
 
         Villager librarian = helper.spawnWithNoFreeWill(EntityType.VILLAGER, new BlockPos(2, 1, 2));
         librarian.setVillagerData(librarian.getVillagerData().setProfession(VillagerProfession.LIBRARIAN));
-        helper.assertFalse(new ReplenishFarmlandGoal(librarian).canUse(),
+        helper.assertFalse(startsWork(helper, librarian),
                 "non-farmer selected existing farmer repair work");
         helper.succeed();
     }
@@ -584,7 +564,7 @@ public class FarmlandGameTests {
 
         Villager farmer = helper.spawnWithNoFreeWill(EntityType.VILLAGER, new BlockPos(16, 1, 2));
         farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
-        helper.assertFalse(new ReplenishFarmlandGoal(farmer).canUse(),
+        helper.assertFalse(startsWork(helper, farmer),
                 "farmer outside tracked villages was assigned existing village work");
         helper.succeed();
     }
@@ -602,7 +582,7 @@ public class FarmlandGameTests {
 
         Villager farmer = helper.spawnWithNoFreeWill(EntityType.VILLAGER, new BlockPos(2, 1, 2));
         farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
-        helper.assertFalse(new ReplenishFarmlandGoal(farmer).canUse(),
+        helper.assertFalse(startsWork(helper, farmer),
                 "repair goal fell back to a globally nearest village");
         helper.succeed();
     }
@@ -621,7 +601,7 @@ public class FarmlandGameTests {
 
         Villager farmer = helper.spawnWithNoFreeWill(EntityType.VILLAGER, new BlockPos(2, 1, 2));
         farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
-        helper.assertFalse(new ReplenishFarmlandGoal(farmer).canUse(),
+        helper.assertFalse(startsWork(helper, farmer),
                 "repair lookup searched unrelated villages for replacement work");
         helper.succeed();
     }

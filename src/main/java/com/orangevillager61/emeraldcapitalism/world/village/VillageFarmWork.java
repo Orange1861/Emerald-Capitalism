@@ -1,9 +1,14 @@
 package com.orangevillager61.emeraldcapitalism.world.village;
 
 import com.orangevillager61.emeraldcapitalism.EmeraldCapitalism;
-import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerNavigationTargets;
+import com.orangevillager61.emeraldcapitalism.navigation.ClaimLedger;
+import com.orangevillager61.emeraldcapitalism.navigation.WorkItem;
+import com.orangevillager61.emeraldcapitalism.navigation.WorkItemInventory;
+import com.orangevillager61.emeraldcapitalism.util.LoadedChunkComposition;
+import com.orangevillager61.emeraldcapitalism.util.WorldHeightCompat;
 import com.orangevillager61.emeraldcapitalism.util.BankEmployeeLookup;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
@@ -13,6 +18,7 @@ import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.FarmBlock;
+import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
@@ -29,8 +35,6 @@ import java.util.*;
 public final class VillageFarmWork {
     private static final long FARMER_WORK_LEASE_TICKS = 200L;
     private static final long FARMER_WORK_RETRY_TICKS = 40L;
-    private static final int FARMER_CELL_QUERY_PADDING = 32;
-    private static final double FARMER_WORK_MAX_RANGE_SQ = 32.0D * 32.0D;
 
     private final VillageRecord owner;
     /** Farmland positions that need repair (trampled or turned to dirt). */
@@ -47,6 +51,14 @@ public final class VillageFarmWork {
     private final Set<BlockPos> claimedMatureCropPositions = new HashSet<>();
     /** Round-robin cursor for bounded mature-crop queue verification. */
     private int matureCropVerificationCursor;
+    /** Attached pumpkins, as exact work items. Transient: rediscovered from the world. */
+    private final WorkItemInventory pumpkinWork = new WorkItemInventory();
+    /** Pumpkin positions currently claimed by a farmer. */
+    private final Set<BlockPos> claimedPumpkinPositions = new HashSet<>();
+    /** The ledger claim behind each position claim, so only the exact claim is released. */
+    private final Map<WorkItem, ClaimLedger.Claim> heldClaims = new HashMap<>();
+    private int pumpkinSweepCursor;
+    private int pumpkinVerificationCursor;
 
     VillageFarmWork(VillageRecord owner) {
         this.owner = Objects.requireNonNull(owner, "owner");
@@ -128,6 +140,14 @@ public final class VillageFarmWork {
                         .addMatureCropWork(position);
             }
         }
+        for (WorkItem item : pumpkinWork.all(WorkItem.Kind.ATTACHED_PUMPKIN)) {
+            BlockPos position = positionOf(item);
+            if (containsPos(position)) {
+                workCells.computeIfAbsent(
+                        VillageWorkCell.Key.from(position), VillageWorkCell::new)
+                        .addAttachedPumpkin(position);
+            }
+        }
     }
 
     private void synchronizeRepairCells() {
@@ -145,13 +165,21 @@ public final class VillageFarmWork {
     void pruneWorkCellsToBounds() {
         repairQueue.removeIf(position -> !containsPos(position));
         matureCropWorkQueue.removeIf(position -> !containsPos(position));
+        for (WorkItem item : pumpkinWork.all(WorkItem.Kind.ATTACHED_PUMPKIN)) {
+            if (!containsPos(positionOf(item))) {
+                pumpkinWork.remove(item);
+                dropLedgerClaim(item);
+            }
+        }
         workCells.values().forEach(cell -> {
             cell.retainFarmlandRepairs(position -> containsPos(position));
             cell.retainMatureCropWork(position -> containsPos(position));
+            cell.retainAttachedPumpkins(position -> containsPos(position));
         });
         synchronizeRepairCells();
         claimedPositions.retainAll(repairQueue);
         claimedMatureCropPositions.retainAll(matureCropWorkQueue);
+        claimedPumpkinPositions.retainAll(getAttachedPumpkinWork());
         workCells.values().removeIf(VillageWorkCell::isEmpty);
     }
 
@@ -180,6 +208,8 @@ public final class VillageFarmWork {
         for (VillageWorkCell cell : workCells.values()) {
             changed |= releaseLeaseAndClaims(cell, farmerId);
         }
+        heldClaims.values().removeIf(claim -> claim.owner().equals(farmerId));
+        owner.getClaimLedger().releaseOwner(farmerId, WorkItem.FARMER);
         return changed;
     }
 
@@ -195,6 +225,8 @@ public final class VillageFarmWork {
         }
         claimedPositions.clear();
         claimedMatureCropPositions.clear();
+        claimedPumpkinPositions.clear();
+        releaseAllHeldClaims();
     }
 
     /** Releases a farmer's active cell lease without removing the roster entry. */
@@ -203,6 +235,16 @@ public final class VillageFarmWork {
         Objects.requireNonNull(workPosition, "workPosition");
         VillageWorkCell cell = workCells.get(VillageWorkCell.Key.from(workPosition));
         return cell != null && releaseLeaseAndClaims(cell, farmerId);
+    }
+
+    /** Releases every cell lease the farmer holds, with the claims taken under them. */
+    public boolean releaseFarmerLeases(UUID farmerId) {
+        Objects.requireNonNull(farmerId, "farmerId");
+        boolean changed = false;
+        for (VillageWorkCell cell : new ArrayList<>(workCells.values())) {
+            changed |= releaseLeaseAndClaims(cell, farmerId);
+        }
+        return changed;
     }
 
     /** Extends an active lease while its farmer is still making progress. */
@@ -250,24 +292,29 @@ public final class VillageFarmWork {
     }
 
     /**
-     * Assigns ready cells to loaded farmers using only the village roster and
-     * bounded entity-section queries around each ready cell.
+     * Assigns ready cells to loaded farmers. A farmer is chosen by the distance from its job
+     * site (or, with no job site, where it stands) to the cell's pending work, never by a limit
+     * on how far it currently is from the work: any eligible farmer of the village can be given
+     * any cell inside the village. No route is planned here; reachability is the task's
+     * business and a failed journey sends the cell back for another farmer.
      */
     public int dispatchFarmerWork(ServerLevel level, long gameTime) {
         Objects.requireNonNull(level, "level");
         pruneFarmerRoster(level);
 
         // Vanilla HarvestFarmland can consume a queued crop before a separate
-        // queue consumer reaches it. Revalidate queued crops before assigning
+        // queue consumer reaches it. Revalidate queued work before assigning
         // a cell lease so stale entries cannot become custom work targets.
         for (VillageWorkCell cell : new ArrayList<>(workCells.values())) {
             for (BlockPos position : new ArrayList<>(cell.getMatureCropWorkPositions())) {
                 validateMatureCropWork(level, position);
             }
+            for (BlockPos position : new ArrayList<>(cell.getAttachedPumpkinPositions())) {
+                validateAttachedPumpkinWork(level, position);
+            }
         }
 
         List<VillageWorkCell> readyCells = new ArrayList<>();
-        Map<VillageWorkCell, List<Villager>> nearbyFarmersByCell = new HashMap<>();
         for (VillageWorkCell cell : workCells.values()) {
             if (cell.isEmpty()) {
                 continue;
@@ -284,14 +331,14 @@ public final class VillageFarmWork {
                 releaseLeaseAndClaims(cell, lease.farmerId());
             }
             if (cell.canLease(gameTime)) {
-                List<Villager> nearbyFarmers = refreshNearbyFarmers(level, cell);
-                if (!nearbyFarmers.isEmpty()) {
-                    readyCells.add(cell);
-                    nearbyFarmersByCell.put(cell, nearbyFarmers);
-                }
+                readyCells.add(cell);
             }
         }
+        if (readyCells.isEmpty()) {
+            return 0;
+        }
 
+        List<Villager> farmers = eligibleFarmers(level);
         readyCells.sort(Comparator
                 .comparingInt(VillageWorkCell::getPendingWorkCount).reversed()
                 .thenComparingLong(cell -> -workAge(cell, gameTime))
@@ -300,24 +347,24 @@ public final class VillageFarmWork {
 
         int assigned = 0;
         for (VillageWorkCell cell : readyCells) {
-            Villager farmer = selectFarmerForCell(cell, nearbyFarmersByCell.get(cell));
+            Villager farmer = selectFarmerForCell(cell, farmers);
             if (farmer == null) {
                 continue;
             }
             cell.assignLease(farmer.getUUID(), gameTime, FARMER_WORK_LEASE_TICKS);
             EmeraldCapitalism.LOGGER.debug(
-                    "[ECAP][FarmerWork] LEASE village={} farmer={} cell={} repairs={} crops={} gameTime={}",
+                    "[ECAP][FarmerWork] LEASE village={} farmer={} cell={} repairs={} crops={} pumpkins={} gameTime={}",
                     owner.getVillageId(), farmer.getUUID(), cell.getKey(), cell.getPendingRepairCount(),
-                    cell.getPendingCropWorkCount(), gameTime);
+                    cell.getPendingCropWorkCount(), cell.getPendingPumpkinCount(), gameTime);
             assigned++;
         }
         return assigned;
     }
 
     /**
-     * Ensures the caller can make progress when a goal runs before the next
+     * Ensures the caller can make progress when a task runs before the next
      * manager dispatch slice. This still selects through the same roster and
-     * cell lease path; it never scans all villagers in the level.
+     * cell lease path.
      */
     public boolean ensureFarmerWorkLease(ServerLevel level, Villager farmer, long gameTime) {
         if (!isEligibleFarmer(farmer)) {
@@ -336,71 +383,111 @@ public final class VillageFarmWork {
         return readySince == Long.MIN_VALUE ? 0L : Math.max(0L, gameTime - readySince);
     }
 
-    private List<Villager> refreshNearbyFarmers(ServerLevel level, VillageWorkCell cell) {
-        List<Villager> nearbyFarmers = new ArrayList<>();
-        AABB queryBounds = getWorkCellBounds(cell.getKey()).inflate(
-                FARMER_CELL_QUERY_PADDING, 0.0D, FARMER_CELL_QUERY_PADDING);
-        for (Villager villager : level.getEntitiesOfClass(Villager.class, queryBounds,
-                this::isEligibleFarmer)) {
-            farmerRoster.add(villager.getUUID());
-            nearbyFarmers.add(villager);
+    /**
+     * Every eligible loaded farmer of this village: the roster first, then one query of the
+     * village's bounds for any farmer a lifecycle event has not rostered yet.
+     */
+    private List<Villager> eligibleFarmers(ServerLevel level) {
+        Map<UUID, Villager> farmers = new LinkedHashMap<>();
+        for (UUID farmerId : farmerRoster) {
+            if (level.getEntity(farmerId) instanceof Villager villager && isEligibleFarmer(villager)) {
+                farmers.put(farmerId, villager);
+            }
         }
-        return nearbyFarmers;
+        for (Villager villager : level.getEntitiesOfClass(Villager.class, owner.getBoundingBox(),
+                this::isEligibleFarmer)) {
+            if (farmers.putIfAbsent(villager.getUUID(), villager) == null) {
+                farmerRoster.add(villager.getUUID());
+            }
+        }
+        return new ArrayList<>(farmers.values());
     }
 
     @Nullable
-    private Villager selectFarmerForCell(VillageWorkCell cell, List<Villager> nearbyFarmers) {
-        List<FarmerCandidate> candidates = new ArrayList<>();
-        for (Villager farmer : nearbyFarmers) {
+    private Villager selectFarmerForCell(VillageWorkCell cell, List<Villager> farmers) {
+        Villager best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (Villager farmer : farmers) {
             UUID farmerId = farmer.getUUID();
             if (getWorkCellLeasedTo(farmerId) != null || !isAvailableForCustomWork(farmer)) {
                 continue;
             }
-
-            BlockPos workPosition = nearestPendingWorkPosition(cell, farmer.blockPosition());
+            BlockPos workPosition = nearestPendingWorkPosition(cell, workAnchor(farmer));
             if (workPosition == null) {
                 continue;
             }
-            double distance = farmer.blockPosition().distSqr(workPosition);
-            // The work goals deliberately select queued positions within 32
-            // blocks. Do not lease a cell to a farmer found by the padded
-            // entity query when none of that cell's pending positions is in
-            // the goal's selection range.
-            if (distance > FARMER_WORK_MAX_RANGE_SQ) {
-                continue;
+            double distance = workAnchor(farmer).distSqr(workPosition);
+            if (best == null || distance < bestDistance
+                    || (distance == bestDistance
+                    && farmerId.toString().compareTo(best.getUUID().toString()) < 0)) {
+                best = farmer;
+                bestDistance = distance;
             }
-            boolean reachable = workPosition == null
-                    || VillagerNavigationTargets.findReachableTarget(farmer, workPosition, 2) != null;
-            candidates.add(new FarmerCandidate(farmer, reachable, distance));
         }
-        return candidates.stream()
-                .sorted(Comparator.comparing(FarmerCandidate::reachable).reversed()
-                        .thenComparingDouble(FarmerCandidate::distance)
-                        .thenComparing(candidate -> candidate.farmer().getUUID().toString()))
-                .map(FarmerCandidate::farmer)
-                .findFirst()
-                .orElse(null);
+        return best;
+    }
+
+    /** Where a farmer's work is measured from: its job site, or where it stands without one. */
+    private static BlockPos workAnchor(Villager farmer) {
+        GlobalPos jobSite = farmer.getBrain().getMemory(MemoryModuleType.JOB_SITE).orElse(null);
+        return jobSite != null && jobSite.dimension() == farmer.level().dimension()
+                ? jobSite.pos() : farmer.blockPosition();
     }
 
     @Nullable
     private BlockPos nearestPendingWorkPosition(VillageWorkCell cell, BlockPos origin) {
         BlockPos nearest = null;
         double nearestDistance = Double.MAX_VALUE;
-        for (BlockPos position : cell.getFarmlandRepairPositions()) {
-            double distance = origin.distSqr(position);
-            if (distance < nearestDistance) {
-                nearest = position;
-                nearestDistance = distance;
-            }
-        }
-        for (BlockPos position : cell.getMatureCropWorkPositions()) {
-            double distance = origin.distSqr(position);
-            if (distance < nearestDistance) {
-                nearest = position;
-                nearestDistance = distance;
+        for (Set<BlockPos> positions : List.of(cell.getFarmlandRepairPositions(),
+                cell.getMatureCropWorkPositions(), cell.getAttachedPumpkinPositions())) {
+            for (BlockPos position : positions) {
+                double distance = origin.distSqr(position);
+                if (distance < nearestDistance) {
+                    nearest = position;
+                    nearestDistance = distance;
+                }
             }
         }
         return nearest;
+    }
+
+    /**
+     * The nearest pending item in the cell leased to {@code farmerId} that nobody holds and the
+     * caller accepts, among the kinds in {@code kinds}; ties go to the order of {@code kinds}.
+     * Distance is from {@code origin}, with no range limit: the lease already bounds the search
+     * to one chunk-aligned cell.
+     */
+    @Nullable
+    public WorkItem nextWorkItem(UUID farmerId, BlockPos origin, List<WorkItem.Kind> kinds,
+                                 java.util.function.Predicate<WorkItem> acceptable) {
+        Objects.requireNonNull(farmerId, "farmerId");
+        Objects.requireNonNull(origin, "origin");
+        VillageWorkCell cell = getWorkCellLeasedTo(farmerId);
+        if (cell == null) {
+            return null;
+        }
+        WorkItem best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (WorkItem.Kind kind : kinds) {
+            Set<BlockPos> positions = switch (kind) {
+                case FARMLAND_REPAIR -> cell.getFarmlandRepairPositions();
+                case MATURE_CROP -> cell.getMatureCropWorkPositions();
+                case ATTACHED_PUMPKIN -> cell.getAttachedPumpkinPositions();
+            };
+            Set<BlockPos> held = claimSet(kind);
+            for (BlockPos position : positions) {
+                WorkItem item = new WorkItem(kind, position.asLong());
+                if (held.contains(position) || !isPending(item) || !acceptable.test(item)) {
+                    continue;
+                }
+                double distance = origin.distSqr(position);
+                if (distance < bestDistance) {
+                    best = item;
+                    bestDistance = distance;
+                }
+            }
+        }
+        return best;
     }
 
     /** Leaves farmers at or walking to their assigned job site for vanilla work. */
@@ -459,7 +546,168 @@ public final class VillageFarmWork {
                 && BankEmployeeLookup.isEmployeeOfVillageBank(level, owner, villager.getUUID());
     }
 
-    private record FarmerCandidate(Villager farmer, boolean reachable, double distance) {
+    // ------------------------------------------------------------------ attached pumpkins
+
+    /**
+     * Adds an attached pumpkin as a village work item. A second sighting of the same block
+     * changes nothing. Pumpkins are transient: they are found again from the world, never saved.
+     */
+    public boolean addAttachedPumpkinWork(BlockPos position, long gameTime) {
+        Objects.requireNonNull(position, "position");
+        if (!containsPos(position)) {
+            return false;
+        }
+        BlockPos immutablePosition = position.immutable();
+        VillageWorkCell cell = workCells.computeIfAbsent(
+                VillageWorkCell.Key.from(immutablePosition), VillageWorkCell::new);
+        cell.markWorkReady(gameTime);
+        cell.addAttachedPumpkin(immutablePosition);
+        return pumpkinWork.add(new WorkItem(WorkItem.Kind.ATTACHED_PUMPKIN, immutablePosition.asLong()));
+    }
+
+    public boolean removeAttachedPumpkinWork(BlockPos position) {
+        Objects.requireNonNull(position, "position");
+        releasePumpkinPositionClaim(position);
+        boolean changed = pumpkinWork.remove(new WorkItem(WorkItem.Kind.ATTACHED_PUMPKIN, position.asLong()));
+        VillageWorkCell cell = workCells.get(VillageWorkCell.Key.from(position));
+        if (cell != null && cell.removeAttachedPumpkin(position)) {
+            changed = true;
+            cell.clearWorkStateIfEmpty();
+            if (cell.isEmpty()) {
+                workCells.remove(cell.getKey(), cell);
+            }
+        }
+        return changed;
+    }
+
+    /**
+     * Revalidates one pumpkin against the live world: it must still be a pumpkin with an attached
+     * stem facing it, in a ready chunk. An invalid entry is removed. Returns true if it was removed.
+     */
+    public boolean validateAttachedPumpkinWork(ServerLevel level, BlockPos position) {
+        Objects.requireNonNull(level, "level");
+        Objects.requireNonNull(position, "position");
+        if (!containsPos(position)
+                || !VillageRecord.isChunkReady(level, position.getX() >> 4, position.getZ() >> 4)
+                || !isAttachedPumpkin(level, position)) {
+            return removeAttachedPumpkinWork(position);
+        }
+        return false;
+    }
+
+    /** A pumpkin counts only while an attached stem on one of its sides faces it. */
+    public static boolean isAttachedPumpkin(ServerLevel level, BlockPos pumpkinPos) {
+        if (!level.hasChunk(pumpkinPos.getX() >> 4, pumpkinPos.getZ() >> 4)
+                || !level.getBlockState(pumpkinPos).is(Blocks.PUMPKIN)) {
+            return false;
+        }
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            BlockPos stemPos = pumpkinPos.relative(direction);
+            if (!level.hasChunk(stemPos.getX() >> 4, stemPos.getZ() >> 4)) {
+                continue;
+            }
+            BlockState stemState = level.getBlockState(stemPos);
+            if (stemState.is(Blocks.ATTACHED_PUMPKIN_STEM)
+                    && stemState.getValue(HorizontalDirectionalBlock.FACING) == direction.getOpposite()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Called when a stem has just grown: queues the pumpkin its attached stem now faces. */
+    public boolean noteStemGrowth(ServerLevel level, BlockPos stemPos, long gameTime) {
+        BlockState state = level.getBlockState(stemPos);
+        if (!state.is(Blocks.ATTACHED_PUMPKIN_STEM)) {
+            return false;
+        }
+        BlockPos pumpkin = stemPos.relative(state.getValue(HorizontalDirectionalBlock.FACING).getOpposite());
+        return isAttachedPumpkin(level, pumpkin) && addAttachedPumpkinWork(pumpkin, gameTime);
+    }
+
+    /**
+     * Rediscovers attached pumpkins one loaded chunk at a time inside the village bounds, so
+     * pumpkins that grew while unloaded, or were placed by a structure or command, still enter
+     * the village's work. The chunk's palettes reject a chunk without pumpkins before any block
+     * is read. Returns the number of pumpkins newly queued.
+     */
+    public int discoverAttachedPumpkins(ServerLevel level, int chunkBudget, long gameTime) {
+        Objects.requireNonNull(level, "level");
+        AABB box = owner.getBoundingBox();
+        int minChunkX = (int) Math.floor(box.minX) >> 4;
+        int maxChunkX = (int) Math.floor(box.maxX) >> 4;
+        int minChunkZ = (int) Math.floor(box.minZ) >> 4;
+        int maxChunkZ = (int) Math.floor(box.maxZ) >> 4;
+        int width = maxChunkX - minChunkX + 1;
+        int total = width * (maxChunkZ - minChunkZ + 1);
+        if (total <= 0) {
+            return 0;
+        }
+        int found = 0;
+        int levelMinY = WorldHeightCompat.min(level);
+        int minY = Math.max(levelMinY, (int) Math.floor(box.minY));
+        int maxY = Math.min(levelMinY + level.getHeight() - 1, (int) Math.ceil(box.maxY));
+        int start = Math.floorMod(pumpkinSweepCursor, total);
+        int visits = Math.min(Math.max(chunkBudget, 0), total);
+        for (int offset = 0; offset < visits; offset++) {
+            int index = (start + offset) % total;
+            int chunkX = minChunkX + index % width;
+            int chunkZ = minChunkZ + index / width;
+            if (!VillageRecord.isChunkReady(level, chunkX, chunkZ)) {
+                continue;
+            }
+            LoadedChunkComposition composition = LoadedChunkComposition.find(level,
+                    chunkX << 4, (chunkX << 4) + 15,
+                    minY, maxY,
+                    chunkZ << 4, (chunkZ << 4) + 15,
+                    state -> state.is(Blocks.PUMPKIN));
+            if (composition.isEmpty()) {
+                continue;
+            }
+            for (BlockPos position : BlockPos.betweenClosed(
+                    chunkX << 4, minY, chunkZ << 4, (chunkX << 4) + 15, maxY, (chunkZ << 4) + 15)) {
+                if (composition.mayContain(position) && isAttachedPumpkin(level, position)
+                        && addAttachedPumpkinWork(position, gameTime)) {
+                    found++;
+                }
+            }
+        }
+        pumpkinSweepCursor = (start + visits) % total;
+        return found;
+    }
+
+    /** Revalidates a bounded number of queued pumpkins, discarding the ones no longer valid. */
+    public boolean verifyAttachedPumpkinWork(ServerLevel level, int budget) {
+        Objects.requireNonNull(level, "level");
+        if (budget <= 0 || pumpkinWork.count(WorkItem.Kind.ATTACHED_PUMPKIN) == 0) {
+            return false;
+        }
+        List<WorkItem> items = pumpkinWork.all(WorkItem.Kind.ATTACHED_PUMPKIN);
+        int start = Math.floorMod(pumpkinVerificationCursor, items.size());
+        int checks = Math.min(budget, items.size());
+        boolean changed = false;
+        for (int offset = 0; offset < checks; offset++) {
+            WorkItem item = items.get((start + offset) % items.size());
+            changed |= validateAttachedPumpkinWork(level, positionOf(item));
+        }
+        pumpkinVerificationCursor = (start + checks) % items.size();
+        return changed;
+    }
+
+    public Set<BlockPos> getAttachedPumpkinWork() {
+        Set<BlockPos> positions = new HashSet<>();
+        for (WorkItem item : pumpkinWork.all(WorkItem.Kind.ATTACHED_PUMPKIN)) {
+            positions.add(positionOf(item));
+        }
+        return Collections.unmodifiableSet(positions);
+    }
+
+    public Set<BlockPos> getClaimedPumpkinPositions() {
+        return Collections.unmodifiableSet(claimedPumpkinPositions);
+    }
+
+    public int getPendingPumpkinCount() {
+        return pumpkinWork.count(WorkItem.Kind.ATTACHED_PUMPKIN);
     }
 
     /** Adds mature-crop work without introducing claims or farmer assignment state. */
@@ -660,59 +908,129 @@ public final class VillageFarmWork {
 
     /** Claims a queued repair position for the farmer's active work lease. */
     public boolean claimRepairPosition(UUID farmerId, BlockPos position) {
-        return claimLeasePosition(farmerId, position, true);
+        return claimWorkItem(farmerId,
+                new WorkItem(WorkItem.Kind.FARMLAND_REPAIR, position.asLong())).isPresent();
     }
 
     /** Claims a queued mature crop position for the farmer's active work lease. */
     public boolean claimMatureCropPosition(UUID farmerId, BlockPos position) {
-        return claimLeasePosition(farmerId, position, false);
+        return claimWorkItem(farmerId,
+                new WorkItem(WorkItem.Kind.MATURE_CROP, position.asLong())).isPresent();
+    }
+
+    /** Claims an attached pumpkin for the farmer's active work lease. */
+    public boolean claimAttachedPumpkin(UUID farmerId, BlockPos position) {
+        return claimWorkItem(farmerId,
+                new WorkItem(WorkItem.Kind.ATTACHED_PUMPKIN, position.asLong())).isPresent();
     }
 
     /** Releases one repair claim owned by the farmer's active lease. */
     public boolean releaseRepairPositionClaim(UUID farmerId, BlockPos position) {
-        return releaseLeasePositionClaim(farmerId, position, true);
+        return releaseLeasePositionClaim(farmerId,
+                new WorkItem(WorkItem.Kind.FARMLAND_REPAIR, position.asLong()));
     }
 
     /** Releases one mature-crop claim owned by the farmer's active lease. */
     public boolean releaseMatureCropPositionClaim(UUID farmerId, BlockPos position) {
-        return releaseLeasePositionClaim(farmerId, position, false);
+        return releaseLeasePositionClaim(farmerId,
+                new WorkItem(WorkItem.Kind.MATURE_CROP, position.asLong()));
     }
 
-    private boolean claimLeasePosition(UUID farmerId, BlockPos position, boolean repair) {
-        Objects.requireNonNull(farmerId, "farmerId");
-        Objects.requireNonNull(position, "position");
-        if (repair ? !repairQueue.contains(position) : !matureCropWorkQueue.contains(position)) {
-            return false;
-        }
+    /** Releases an attached-pumpkin claim owned by the farmer's active lease. */
+    public boolean releaseAttachedPumpkinClaim(UUID farmerId, BlockPos position) {
+        return releaseLeasePositionClaim(farmerId,
+                new WorkItem(WorkItem.Kind.ATTACHED_PUMPKIN, position.asLong()));
+    }
 
+    /**
+     * Claims one pending item for the farmer whose lease covers its cell. The claim is
+     * village-, farmer-profession-, kind- and target-scoped in the village's {@link ClaimLedger}
+     * and carries a generation; a second farmer, or the same farmer through a stale claim,
+     * cannot take or release it.
+     */
+    public Optional<ClaimLedger.Claim> claimWorkItem(UUID farmerId, WorkItem item) {
+        Objects.requireNonNull(farmerId, "farmerId");
+        Objects.requireNonNull(item, "item");
+        BlockPos position = positionOf(item);
+        if (!isPending(item)) {
+            return Optional.empty();
+        }
         VillageWorkCell cell = workCells.get(VillageWorkCell.Key.from(position));
         VillageWorkCell.WorkLease lease = cell == null ? null : cell.getActiveLease();
         if (lease == null || !lease.farmerId().equals(farmerId)) {
-            return false;
+            return Optional.empty();
         }
-
-        Set<BlockPos> claims = repair ? claimedPositions : claimedMatureCropPositions;
+        Set<BlockPos> claims = claimSet(item.kind());
         if (claims.contains(position)) {
-            return false;
+            return Optional.empty();
+        }
+        Optional<ClaimLedger.Claim> claim =
+                owner.getClaimLedger().tryClaim(item.claimKey(owner.getVillageId()), farmerId);
+        if (claim.isEmpty()) {
+            return Optional.empty();
         }
         if (!lease.claimPosition(position)) {
-            return false;
+            owner.getClaimLedger().release(claim.get());
+            return Optional.empty();
         }
         claims.add(position.immutable());
-        return true;
+        heldClaims.put(item, claim.get());
+        return claim;
     }
 
-    private boolean releaseLeasePositionClaim(UUID farmerId, BlockPos position, boolean repair) {
+    /** Releases exactly the claim a task was given; a stale generation releases nothing. */
+    public boolean releaseWorkItem(UUID farmerId, WorkItem item, ClaimLedger.Claim claim) {
+        if (!owner.getClaimLedger().isCurrent(claim)) {
+            return false;
+        }
+        return releaseLeasePositionClaim(farmerId, item);
+    }
+
+    /** Whether this exact claim is still the current one on its target. */
+    public boolean isClaimCurrent(ClaimLedger.Claim claim) {
+        return owner.getClaimLedger().isCurrent(claim);
+    }
+
+    private boolean isPending(WorkItem item) {
+        BlockPos position = positionOf(item);
+        return switch (item.kind()) {
+            case FARMLAND_REPAIR -> repairQueue.contains(position);
+            case MATURE_CROP -> matureCropWorkQueue.contains(position);
+            case ATTACHED_PUMPKIN -> pumpkinWork.contains(item);
+        };
+    }
+
+    private Set<BlockPos> claimSet(WorkItem.Kind kind) {
+        return switch (kind) {
+            case FARMLAND_REPAIR -> claimedPositions;
+            case MATURE_CROP -> claimedMatureCropPositions;
+            case ATTACHED_PUMPKIN -> claimedPumpkinPositions;
+        };
+    }
+
+    private static BlockPos positionOf(WorkItem item) {
+        return BlockPos.of(item.target());
+    }
+
+    private boolean releaseLeasePositionClaim(UUID farmerId, WorkItem item) {
         Objects.requireNonNull(farmerId, "farmerId");
-        Objects.requireNonNull(position, "position");
+        BlockPos position = positionOf(item);
         VillageWorkCell cell = workCells.get(VillageWorkCell.Key.from(position));
         VillageWorkCell.WorkLease lease = cell == null ? null : cell.getActiveLease();
         if (lease == null || !lease.farmerId().equals(farmerId)) {
             return false;
         }
         boolean released = lease.releaseClaim(position);
-        released |= (repair ? claimedPositions : claimedMatureCropPositions).remove(position);
+        released |= claimSet(item.kind()).remove(position);
+        dropLedgerClaim(item);
         return released;
+    }
+
+    private void dropLedgerClaim(WorkItem item) {
+        ClaimLedger.Claim held = heldClaims.remove(item);
+        if (held != null) {
+            owner.getClaimLedger().release(held);
+        }
     }
 
     private boolean releaseLeaseAndClaims(VillageWorkCell cell, UUID farmerId) {
@@ -728,32 +1046,49 @@ public final class VillageFarmWork {
         for (BlockPos position : lease.claimedPositions()) {
             if (cell.getFarmlandRepairPositions().contains(position)) {
                 claimedPositions.remove(position);
+                dropLedgerClaim(new WorkItem(WorkItem.Kind.FARMLAND_REPAIR, position.asLong()));
             }
             if (cell.getMatureCropWorkPositions().contains(position)) {
                 claimedMatureCropPositions.remove(position);
+                dropLedgerClaim(new WorkItem(WorkItem.Kind.MATURE_CROP, position.asLong()));
+            }
+            if (cell.getAttachedPumpkinPositions().contains(position)) {
+                claimedPumpkinPositions.remove(position);
+                dropLedgerClaim(new WorkItem(WorkItem.Kind.ATTACHED_PUMPKIN, position.asLong()));
             }
         }
     }
 
     private void releaseRepairPositionClaim(BlockPos position) {
         claimedPositions.remove(position);
-        releasePositionFromActiveLeases(position, true);
+        dropLedgerClaim(new WorkItem(WorkItem.Kind.FARMLAND_REPAIR, position.asLong()));
+        releasePositionFromActiveLeases(position, WorkItem.Kind.FARMLAND_REPAIR);
     }
 
     private void releaseMatureCropPositionClaim(BlockPos position) {
         claimedMatureCropPositions.remove(position);
-        releasePositionFromActiveLeases(position, false);
+        dropLedgerClaim(new WorkItem(WorkItem.Kind.MATURE_CROP, position.asLong()));
+        releasePositionFromActiveLeases(position, WorkItem.Kind.MATURE_CROP);
     }
 
-    private void releasePositionFromActiveLeases(BlockPos position, boolean repair) {
+    private void releasePumpkinPositionClaim(BlockPos position) {
+        claimedPumpkinPositions.remove(position);
+        dropLedgerClaim(new WorkItem(WorkItem.Kind.ATTACHED_PUMPKIN, position.asLong()));
+        releasePositionFromActiveLeases(position, WorkItem.Kind.ATTACHED_PUMPKIN);
+    }
+
+    private void releasePositionFromActiveLeases(BlockPos position, WorkItem.Kind kind) {
         VillageWorkCell cell = workCells.get(VillageWorkCell.Key.from(position));
         if (cell == null || !cell.containsPosition(position)) {
             return;
         }
         VillageWorkCell.WorkLease lease = cell.getActiveLease();
-        if (lease != null && (repair
-                ? cell.getFarmlandRepairPositions().contains(position)
-                : cell.getMatureCropWorkPositions().contains(position))) {
+        boolean inCell = switch (kind) {
+            case FARMLAND_REPAIR -> cell.getFarmlandRepairPositions().contains(position);
+            case MATURE_CROP -> cell.getMatureCropWorkPositions().contains(position);
+            case ATTACHED_PUMPKIN -> cell.getAttachedPumpkinPositions().contains(position);
+        };
+        if (lease != null && inCell) {
             lease.releaseClaim(position);
         }
     }
@@ -767,17 +1102,27 @@ public final class VillageFarmWork {
     public void clearClaimed() {
         claimedPositions.clear();
         claimedMatureCropPositions.clear();
+        claimedPumpkinPositions.clear();
+        releaseAllHeldClaims();
         for (VillageWorkCell cell : workCells.values()) {
             VillageWorkCell.WorkLease lease = cell.getActiveLease();
             if (lease != null) {
                 for (BlockPos position : new ArrayList<>(lease.claimedPositions())) {
                     if (cell.getFarmlandRepairPositions().contains(position)
-                            || cell.getMatureCropWorkPositions().contains(position)) {
+                            || cell.getMatureCropWorkPositions().contains(position)
+                            || cell.getAttachedPumpkinPositions().contains(position)) {
                         lease.releaseClaim(position);
                     }
                 }
             }
         }
+    }
+
+    private void releaseAllHeldClaims() {
+        for (ClaimLedger.Claim claim : heldClaims.values()) {
+            owner.getClaimLedger().release(claim);
+        }
+        heldClaims.clear();
     }
 
     /**

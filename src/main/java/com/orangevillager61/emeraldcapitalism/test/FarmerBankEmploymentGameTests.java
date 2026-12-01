@@ -1,6 +1,7 @@
 package com.orangevillager61.emeraldcapitalism.test;
 
 import com.orangevillager61.emeraldcapitalism.block.entity.BankBlockEntity;
+import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerWorkBehavior;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageWorkCell;
@@ -10,6 +11,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.level.block.Blocks;
@@ -128,6 +130,50 @@ public final class FarmerBankEmploymentGameTests {
                 "the farmer should receive queued work after leaving bank employment");
         helper.assertTrue(site.village().getWorkCellLeasedTo(farmer.getUUID()) != null,
                 "the farmer holds no lease after leaving bank employment");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty_20x3x20")
+    public static void acquiringBankEmploymentStopsRunningFarmerWorkAndGivesTheItemBack(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        Site site = site(helper);
+        site.village().setFarmlandRepairEnabled(true);
+        Villager farmer = farmer(helper, site.village(), new BlockPos(3, 1, 4));
+        FarmerWorkBehaviorGameTests.workableNow(helper, farmer);
+        FarmerWorkBehavior work = new FarmerWorkBehavior();
+        helper.assertTrue(work.tryStart(level, farmer, level.getGameTime()), "the farmer work did not start");
+        helper.assertTrue(site.village().getClaimedPositions().contains(site.work()),
+                "the running task holds no claim");
+
+        helper.assertTrue(site.bank().registerEmployeeFromJob(level, farmer, site.bankPos()),
+                "the farmer was not registered as the bank's employee");
+        work.tickOrStop(level, farmer, level.getGameTime() + 1);
+
+        helper.assertTrue(work.getStatus() == Behavior.Status.STOPPED,
+                "farmer work kept running for a bank employee");
+        helper.assertTrue(site.village().getClaimedPositions().isEmpty(), "the stopped task kept its claim");
+        helper.assertTrue(site.village().getWorkCellLeasedTo(farmer.getUUID()) == null,
+                "the stopped task kept its lease");
+        helper.assertTrue(site.village().getRepairQueue().contains(site.work()),
+                "the work was lost instead of given back");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty_20x3x20")
+    public static void aFarmerWhoLeavesBankEmploymentStartsFarmerWorkAgain(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        Site site = site(helper);
+        site.village().setFarmlandRepairEnabled(true);
+        Villager farmer = farmer(helper, site.village(), new BlockPos(3, 1, 4));
+        FarmerWorkBehaviorGameTests.workableNow(helper, farmer);
+        site.bank().registerEmployeeFromJob(level, farmer, site.bankPos());
+        helper.assertFalse(new FarmerWorkBehavior().tryStart(level, farmer, level.getGameTime()),
+                "a bank employee started farmer work");
+
+        helper.assertTrue(site.bank().removeEmployee(farmer.getUUID()), "the employee was not removed");
+        FarmerWorkBehaviorGameTests.workableNow(helper, farmer);
+        helper.assertTrue(new FarmerWorkBehavior().tryStart(level, farmer, level.getGameTime() + 1),
+                "a farmer who left bank employment did not start farmer work again");
         helper.succeed();
     }
 
