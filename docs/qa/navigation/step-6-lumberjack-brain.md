@@ -153,3 +153,8 @@ now gives up the return, leaves the sawmill alone for 1,200 ticks, and searches 
 Test: `aLumberjackWhoCannotReachItsSawmillGivesUpTheReturnAndCutsTrees` (a sawmill walled in by
 stone; it failed before the change). Work reach is distance only; no job requires line of sight to
 its job site.
+
+Line of sight to the sawmill (2026-12-01): a lumberjack counts as at its sawmill only within work
+reach and with an unobstructed line from its eyes to the block, and the walk home picks standing
+spots with that line. Logs are not covered: a trunk blocks the view to the log above it. Test:
+`aLumberjackBehindAWallFromItsSawmillWalksToWhereItSeesIt`. Other jobs are unchanged.
