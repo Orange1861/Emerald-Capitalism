@@ -618,9 +618,9 @@ public final class VillageBankStructurePlacer {
 
     /**
      * Stages a planned bank as one transaction over several steps: the stale-site
-     * check and rollback snapshot, terrain, clearing, the vault template, the top
-     * template, and the block-entity finishing work. A failed or throwing step
-     * restores the snapshot. {@code onCommitted} runs once, after the last step.
+     * check and rollback snapshot, terrain, clearing, the vault and top templates one
+     * chunk slice per step, and the block-entity finishing work. A failed or throwing
+     * step restores the snapshot. {@code onCommitted} runs once, after the last step.
      */
     public StagedPlacement startPlacement(ServerLevel level, PlannedBank plan,
                                           java.util.function.Consumer<PlacedBank> onCommitted) {
@@ -634,7 +634,12 @@ public final class VillageBankStructurePlacer {
         BlockPos vaultClearOrigin = transformedMinCorner(vaultOrigin, rotation, VAULT_SIZE_X, VAULT_SIZE_Z);
         int vaultClearSizeX = isQuarterTurn(rotation) ? VAULT_SIZE_Z : VAULT_SIZE_X;
         int vaultClearSizeZ = isQuarterTurn(rotation) ? VAULT_SIZE_X : VAULT_SIZE_Z;
-        StructurePlaceSettings settings = new StructurePlaceSettings()
+        // Each template's slices set their own bounding box on these settings.
+        StructurePlaceSettings vaultSettings = new StructurePlaceSettings()
+                .setRotation(rotation)
+                .setMirror(Mirror.NONE)
+                .setIgnoreEntities(false);
+        StructurePlaceSettings topSettings = new StructurePlaceSettings()
                 .setRotation(rotation)
                 .setMirror(Mirror.NONE)
                 .setIgnoreEntities(false);
@@ -673,10 +678,12 @@ public final class VillageBankStructurePlacer {
             gradeAndClearEntrance(level, topPlacePos, rotation);
             clearVolume(level, vaultClearOrigin, vaultClearSizeX, VAULT_HEIGHT, vaultClearSizeZ);
         });
-        builder.step(() -> vaultTemplate.placeInWorld(level, vaultOrigin, vaultOrigin, settings,
-                level.getRandom(), 2));
-        builder.step(() -> topTemplate.placeInWorld(level, topPlacePos, topPlacePos, settings,
-                level.getRandom(), 2));
+        StagedPlacement.addTemplateSlices(builder, level, vaultTemplate, vaultOrigin, vaultSettings,
+                level.getSeed() ^ vaultOrigin.asLong(),
+                vaultTemplate.getBoundingBox(vaultSettings, vaultOrigin), () -> { });
+        StagedPlacement.addTemplateSlices(builder, level, topTemplate, topPlacePos, topSettings,
+                level.getSeed() ^ topPlacePos.asLong(),
+                topTemplate.getBoundingBox(topSettings, topPlacePos), () -> { });
         builder.step(() -> {
             restoreGroundPlane(level, topOrigin);
             grassifyFoundationDirtAdjacentToGrass(level, topOrigin);

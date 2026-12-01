@@ -95,8 +95,8 @@ public final class StagedBuildingPlacementGameTests {
         List<int[]> forced = forceChunks(level, helper.absolutePos(BlockPos.ZERO), 48);
         try {
             int groundY = 14;
-            for (int x = -6; x <= 25; x++) {
-                for (int z = -6; z <= 25; z++) {
+            for (int x = -6; x <= 40; x++) {
+                for (int z = -6; z <= 40; z++) {
                     for (int y = 0; y <= groundY + 16; y++) {
                         BlockState state = y < groundY ? Blocks.STONE.defaultBlockState()
                                 : y == groundY ? Blocks.GRASS_BLOCK.defaultBlockState()
@@ -105,7 +105,10 @@ public final class StagedBuildingPlacementGameTests {
                     }
                 }
             }
-            BlockPos origin = helper.absolutePos(new BlockPos(2, groundY, 2));
+            // Start the 15-wide top mid-chunk, so it spans two chunk columns on each axis.
+            BlockPos base = helper.absolutePos(new BlockPos(2, groundY, 2));
+            BlockPos origin = base.offset(Math.floorMod(8 - base.getX(), 16), 0,
+                    Math.floorMod(8 - base.getZ(), 16));
             VillageBankStructurePlacer.PlannedBank plan = new VillageBankStructurePlacer.PlannedBank(
                     top.get(), vault.get(), origin, Rotation.NONE,
                     origin.relative(Direction.WEST, 2), origin.relative(Direction.WEST, 10), "PLAINS");
@@ -118,7 +121,9 @@ public final class StagedBuildingPlacementGameTests {
                 helper.assertTrue(committed.isEmpty(), "bank committed before its last step");
             }
             helper.assertTrue(placement.succeeded(), "staged bank placement failed");
-            helper.assertTrue(steps >= 5, "bank placement was not split into steps: " + steps);
+            // Five fixed steps, at least one vault slice and the top's four slices.
+            helper.assertTrue(steps >= 10, "bank templates were not placed one chunk slice per step: "
+                    + steps + " steps");
             helper.assertTrue(committed.size() == 1, "bank commit ran " + committed.size() + " times");
             BlockPos bankPos = committed.getFirst().bankPos();
             helper.assertTrue(bankPos.equals(plan.predictedBankPos()),
