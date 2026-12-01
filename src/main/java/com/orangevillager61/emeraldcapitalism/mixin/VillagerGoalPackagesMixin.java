@@ -22,7 +22,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  *
  * <p>Retained invariant: every returned core package has exactly one
  * fence-gate interaction and one boat-avoidance behavior, and every returned
- * work package has exactly one begging behavior, and a banker's work package has one
+ * idle, meet, and work package has exactly one begging behavior, and a banker's work package has one
  * work-side behavior and no vanilla job-site {@code RunOne}; no other vanilla entry is
  * removed or reordered; every returned panic package has its two priority-1 walk-away movers
  * wrapped, once each, in the cover-seeking wrapper.</p>

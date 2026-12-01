@@ -56,8 +56,8 @@ public class AvoidBoatBehavior extends Behavior<Villager> implements VillagerTas
     private Boat cachedClosestBoat;
     private long nextBoatLookupTick = Long.MIN_VALUE;
     private long nextRepickTick = Long.MIN_VALUE;
-    private final BrainMovementIntent intent =
-            new BrainMovementIntent("emeraldcapitalism:boat_avoidance", true, INTENT_TIMEOUT_TICKS);
+    private final BrainMovementIntent intent = new BrainMovementIntent(
+            "emeraldcapitalism:boat_avoidance", BrainMovementIntent.BOAT_AVOIDANCE, INTENT_TIMEOUT_TICKS);
 
     public AvoidBoatBehavior() {
         super(
@@ -78,6 +78,10 @@ public class AvoidBoatBehavior extends Behavior<Villager> implements VillagerTas
     @Override
     protected boolean checkExtraStartConditions(@Nonnull ServerLevel level, @Nonnull Villager villager) {
         if (!Config.enableBoatAvoidance || VillagerBreedingSessions.shouldYieldCustomWork(villager)) {
+            return false;
+        }
+        // A flight from a more urgent threat keeps its walk target.
+        if (!intent.mayPublishOver(villager)) {
             return false;
         }
         Boat boat = findClosestBoat(villager);

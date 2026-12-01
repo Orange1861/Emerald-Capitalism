@@ -36,8 +36,9 @@ import java.util.function.BooleanSupplier;
 
 /**
  * The shared frame of a scene built inside a 20x20 glass pen that is its own mod village: held
- * villagers, timed checkpoints judged from the world, and cleanup. Callers: the job scenes
- * {@link BankerScene}, {@link LumberjackTreeScene}, and {@link LumberjackFurnaceScene}.
+ * villagers, timed checkpoints judged from the world, and cleanup. Callers: the scenes
+ * {@link BankerScene}, {@link LumberjackTreeScene}, {@link LumberjackFurnaceScene},
+ * {@link FearScene}, and {@link BeggingScene}.
  */
 abstract class PenScene implements Scenario {
 
@@ -251,7 +252,12 @@ abstract class PenScene implements Scenario {
 
     @Override
     public final String action(String actionId, @Nullable Player player) {
-        return actions().contains(actionId) ? perform(actionId) : null;
+        return actions().contains(actionId) ? performAsPlayer(actionId, player) : null;
+    }
+
+    /** Overridden by a scene with an action that a player performs. */
+    String performAsPlayer(String actionId, @Nullable Player player) {
+        return perform(actionId);
     }
 
     /** Performs one of {@link #actions()}. */

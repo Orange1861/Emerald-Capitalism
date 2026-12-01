@@ -15,7 +15,8 @@ import java.util.Objects;
  * Publishes one running Brain behavior's movement intent as vanilla {@code WALK_TARGET} and
  * {@code LOOK_TARGET} memories.
  *
- * <p>Caller: {@link AvoidBoatBehavior}. Vanilla {@code MoveToTargetSink} plans and walks the
+ * <p>Callers: {@link AvoidBoatBehavior}, {@link ThreatEscapeBehavior}, {@link BegForFoodBehavior},
+ * {@link BankerWorkSideBehavior}, {@link CoverSeekingFlee}, and the lumberjack work behavior. Vanilla {@code MoveToTargetSink} plans and walks the
  * route; this class never creates a path, writes {@code PATH}, or touches navigation. It reads
  * the sink's outcome back from the memories, and {@link #release} erases only the exact values
  * this instance published, so a stopped behavior cannot clear a newer target.
@@ -24,6 +25,20 @@ import java.util.Objects;
  * transient intent. Nothing here is persisted.
  */
 public final class BrainMovementIntent {
+
+    /**
+     * Precedence of a published walk target, higher wins. {@code ORDINARY} work waits for any
+     * writer and yields when replaced. Every higher rank is kept from the transitional
+     * {@code MovementRequestManager}, and a lower rank never publishes over it.
+     */
+    public static final int ORDINARY = 0;
+    /** A begging session holds its journey and countdown against ordinary work. */
+    public static final int BEGGING = 5;
+    public static final int BOAT_AVOIDANCE = 10;
+    public static final int PLAGUE_AVOIDANCE = 20;
+    public static final int HOSTILE_PLAYER_FLEE = 30;
+    /** Cover from a ranged hostile, taken by a panicking villager. */
+    public static final int RANGED_COVER = 40;
 
     /** What the published walk target looks like on this tick. */
     public enum Status {
@@ -44,7 +59,7 @@ public final class BrainMovementIntent {
     }
 
     private final String owner;
-    private final boolean outranksLegacyRequests;
+    private final int rank;
     private final long timeoutTicks;
     @Nullable
     private OwnedWalkTarget walkTarget;
@@ -53,16 +68,16 @@ public final class BrainMovementIntent {
     private long publishedAt;
 
     /**
-     * @param owner                  identifies the publishing behavior in inspection output
-     * @param outranksLegacyRequests true for a safety behavior: the transitional
-     *                               {@code MovementRequestManager} defers to this target instead
-     *                               of reclaiming {@code WALK_TARGET} for a legacy work goal
-     * @param timeoutTicks           how long one destination may stay published before
-     *                               {@link Status#TIMED_OUT}
+     * @param owner        identifies the publishing behavior in inspection output
+     * @param rank         one of the precedence constants; above {@link #ORDINARY} the
+     *                     transitional {@code MovementRequestManager} defers to this target
+     *                     instead of reclaiming {@code WALK_TARGET} for a legacy work goal
+     * @param timeoutTicks how long one destination may stay published before
+     *                     {@link Status#TIMED_OUT}
      */
-    public BrainMovementIntent(String owner, boolean outranksLegacyRequests, long timeoutTicks) {
+    public BrainMovementIntent(String owner, int rank, long timeoutTicks) {
         this.owner = Objects.requireNonNull(owner, "owner");
-        this.outranksLegacyRequests = outranksLegacyRequests;
+        this.rank = rank;
         this.timeoutTicks = timeoutTicks;
     }
 
@@ -129,6 +144,13 @@ public final class BrainMovementIntent {
                 && villager.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElse(null) == walkTarget;
     }
 
+    /** False while another intent of a higher rank owns {@code WALK_TARGET}. */
+    public boolean mayPublishOver(Villager villager) {
+        WalkTarget current = villager.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElse(null);
+        return !(current instanceof OwnedWalkTarget owned && owned.intent != this
+                && owned.intent.rank > rank);
+    }
+
     @Nullable
     public BlockPos destination() {
         return walkTarget == null ? null : walkTarget.getTarget().currentBlockPosition();
@@ -149,11 +171,11 @@ public final class BrainMovementIntent {
 
     /**
      * Transitional bridge read by {@code MovementRequestManager} until step 15 deletes it: a
-     * safety intent in {@code WALK_TARGET} must not be reclaimed, snapshotted, or restored by a
+     * safety or begging intent in {@code WALK_TARGET} must not be reclaimed, snapshotted, or restored by a
      * legacy work request.
      */
     public static boolean outranksLegacyRequests(@Nullable WalkTarget target) {
-        return target instanceof OwnedWalkTarget owned && owned.intent.outranksLegacyRequests;
+        return target instanceof OwnedWalkTarget owned && owned.intent.rank > ORDINARY;
     }
 
     /** True for a walk or look target published by any intent; such values are never restored. */

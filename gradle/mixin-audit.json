@@ -154,11 +154,14 @@
       "side": "server",
       "auditMode": "gametest",
       "mixins": ["VillagerGoalPackagesMixin"],
-      "invariant": "Core, idle, meet, and work goal packages contain the mod behaviors exactly once, preserve vanilla ordering, route begging through WORK, and route banker job-site work through the bank-aware behavior; the panic package keeps vanilla's entries and order with its two walk-away movers wrapped once each in the cover-seeking wrapper.",
+      "invariant": "Core, idle, meet, and work goal packages contain the mod behaviors exactly once, preserve vanilla ordering, route begging through IDLE, MEET and WORK only, and route banker job-site work through the bank-aware behavior; the panic package keeps vanilla's entries and order with its two walk-away movers wrapped once each in the cover-seeking wrapper.",
       "tests": [
         "villagergoalbehaviorgametests.packagecontentsareexactandconstructiondoesnotduplicate",
         "villagergoalbehaviorgametests.bankerjobsiteusesworksidebeforeassignment",
         "beggingjourneygametests.starvingvillagerbegsandreceivesfood",
+        "beggingjourneygametests.starvingvillagerbegsinidlehours",
+        "beggingjourneygametests.starvingvillagerbegsinmeethours",
+        "beggingjourneygametests.starvingvillagerdoesnotbeginresthours",
         "villagergoalbehaviorgametests.fencegatebehavioropensandclosesthepathgate",
         "villagergoalbehaviorgametests.boatavoidancechoosesawalktargetawayfromtheboat",
         "coverfromrangedhostilesgametests.panickingvillagerwalksbehindcoverfromapillager"

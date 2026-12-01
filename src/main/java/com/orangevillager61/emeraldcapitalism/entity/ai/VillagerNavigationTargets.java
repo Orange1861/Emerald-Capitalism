@@ -181,15 +181,19 @@ public final class VillagerNavigationTargets {
         BlockPos reachable = findReachableTarget(mob, desired, radius, acceptable);
         return reachable != null
                 ? reachable
-                : findStandingTargetCandidate(mob, desired, radius, acceptable);
+                : findStandingTarget(mob, desired, radius, acceptable);
     }
 
     public static BlockPos findReachableTargetOrFallback(Mob mob, BlockPos desired, int radius) {
         return findReachableTargetOrFallback(mob, desired, radius, ignored -> true);
     }
 
+    /**
+     * Picks the clear, supported position near {@code desired} that passes {@code acceptable},
+     * from block states alone: no path is planned, and the walk sink decides how to get there.
+     */
     @Nullable
-    private static BlockPos findStandingTargetCandidate(
+    public static BlockPos findStandingTarget(
             Mob mob, BlockPos desired, int radius, Predicate<BlockPos> acceptable) {
         BlockPos best = null;
         double bestScore = Double.MAX_VALUE;

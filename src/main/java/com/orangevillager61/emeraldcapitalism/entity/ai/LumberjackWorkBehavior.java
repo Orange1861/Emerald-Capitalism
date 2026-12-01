@@ -147,7 +147,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
     }
 
     private final BrainMovementIntent intent = new BrainMovementIntent(
-            "emeraldcapitalism:lumberjack_work", false, JOURNEY_TIMEOUT_TICKS);
+            "emeraldcapitalism:lumberjack_work", BrainMovementIntent.ORDINARY, JOURNEY_TIMEOUT_TICKS);
     private LumberjackTreeScanner treeScanner;
     private boolean localProbeComplete;
     @Nullable
