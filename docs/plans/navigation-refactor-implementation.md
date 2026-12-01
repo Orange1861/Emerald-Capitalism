@@ -412,7 +412,7 @@ recipe has been updated for it.
 
 **Step 7 status (2026-11-28).** The banker and lumberjack scenes run in the standing check, the
 recipe is [`docs/adding-a-villager-job.md`](../adding-a-villager-job.md), and Stage 2 is
-re-estimated below. The developer's in-game run of the scenes is outstanding; see the
+re-estimated below. The developer's in-game run of the scenes passed and the step was marked complete on 2026-12-01; see the
 [step 7 ledger](../qa/navigation/step-7-lock-in.md).
 
 ### Stage 2 — Everything else

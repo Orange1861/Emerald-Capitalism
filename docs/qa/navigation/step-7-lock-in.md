@@ -8,6 +8,9 @@ and Stage 2 is re-estimated. Agent review recorded here is a self-review.
 Steps 5 and 6 gates were still open when this step started. The developer marked both complete on
 2026-11-28.
 
+**Complete (developer decision, 2026-12-01).** The developer ran the banker and lumberjack scenes in game,
+including the tall tree, and they passed. The step is marked complete.
+
 ## What changed
 
 - `scenario/Scenario` is the interface `ScenarioRunner` drives. `scenario/PenScene` is the shared
@@ -32,7 +35,7 @@ Steps 5 and 6 gates were still open when this step started. The developer marked
 | L7.3 | A shared furnace scene is in the standing check. | `sharedFurnaceSceneServesEveryLumberjack`, `sharedFurnaceSceneRecoversFromARemovedFurnace`. | A second holder fails `claimed`; no test provokes this. | PASS (automated) |
 | L7.4 | The job recipe exists. | Review only. | Not applicable. | Written; the developer has not reviewed it |
 | L7.5 | Stage 2 is re-estimated. | Review only. | Not applicable. | Written; the developer has not reviewed it |
-| M7.1 | The developer runs the scenes in game. | None; only the developer can pass this. | Not applicable. | BLOCKED (developer) |
+| M7.1 | The developer runs the scenes in game. | None; only the developer can pass this. | Not applicable. | PASS (developer, 2026-12-01) |
 
 The scenes do not build everything the Phase 10, 17, and 19 manual texts describe: no labelled
 markers, no behavior start and stop counts (`inspect` lists running behaviors and the task stage),
