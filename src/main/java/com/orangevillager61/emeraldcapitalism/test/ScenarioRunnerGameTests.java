@@ -191,12 +191,12 @@ public final class ScenarioRunnerGameTests {
         runJobScene(helper, "lumberjack_small_tree", List.of(), "replanted", "felled", "logs_kept");
     }
 
-    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_tall_tree", timeoutTicks = 6_000)
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_tall_tree", timeoutTicks = 8_000)
     public static void tallTreeSceneIsFelledKeptAndReplanted(GameTestHelper helper) {
         runJobScene(helper, "lumberjack_tall_tree", List.of(), "replanted", "felled", "logs_kept");
     }
 
-    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_tree_panic", timeoutTicks = 8_000)
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_tree_panic", timeoutTicks = 14_000)
     public static void interruptedTreeSceneIsStillFinished(GameTestHelper helper) {
         runJobScene(helper, "lumberjack_tall_tree", List.of(new Step("midway", "panic"),
                 new Step("panic", "calm")), "replanted", "felled", "logs_kept");

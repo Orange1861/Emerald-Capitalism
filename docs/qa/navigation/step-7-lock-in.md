@@ -15,6 +15,9 @@ Steps 5 and 6 gates were still open when this step started. The developer marked
   checkpoints judged from the world, rule violations, and cleanup.
 - Four scenes, loaded by `/ecapscenario load <id>` and run by `ScenarioRunnerGameTests`:
   `banker_work`, `lumberjack_small_tree`, `lumberjack_tall_tree`, `lumberjack_shared_furnace`.
+  The tall tree is a large oak: an 8-log trunk and four limbs of 2 to 3 logs that leave it at
+  different heights and run east, west, south and north. The tree stands more than 14 blocks from the
+  sawmill on one axis, because the lumberjack never cuts logs inside that radius of its job site.
 - `reset` also removes the scene's bank link, lumbermill footprint, and dropped items, and
   restores the `mobGriefing` rule it turned on.
 - [`docs/adding-a-villager-job.md`](../../adding-a-villager-job.md) is the recipe.
