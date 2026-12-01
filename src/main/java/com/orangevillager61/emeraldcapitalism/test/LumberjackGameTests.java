@@ -758,6 +758,27 @@ public final class LumberjackGameTests {
                 "the lumberjack never left the wall around its sawmill to cut the tree"));
     }
 
+    /** Standing close to the sawmill behind a wall is not being at it: the lumberjack walks round to see it. */
+    @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_sawmill_sight", timeoutTicks = 1_200)
+    public static void aLumberjackBehindAWallFromItsSawmillWalksToWhereItSeesIt(GameTestHelper helper) {
+        prepareWork(helper);
+        for (BlockPos position : BlockPos.betweenClosed(new BlockPos(12, 1, 2), new BlockPos(18, 2, 2))) {
+            helper.setBlock(position, Blocks.STONE.defaultBlockState());
+        }
+        Villager lumberjack = lumberjack(helper, 15, 1, 3);
+        BlockPos sawmill = helper.absolutePos(SAWMILL);
+
+        helper.succeedWhen(() -> {
+            var hit = helper.getLevel().clip(new net.minecraft.world.level.ClipContext(
+                    lumberjack.getEyePosition(), net.minecraft.world.phys.Vec3.atCenterOf(sawmill),
+                    net.minecraft.world.level.ClipContext.Block.COLLIDER,
+                    net.minecraft.world.level.ClipContext.Fluid.NONE, lumberjack));
+            helper.assertTrue(hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS
+                            || hit.getBlockPos().equals(sawmill),
+                    "the lumberjack stayed where a wall hides its sawmill");
+        });
+    }
+
     @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_input_removed", timeoutTicks = 4_000)
     public static void logsRemovedFromTheFurnaceAreOwedAgain(GameTestHelper helper) {
         prepareWork(helper);
