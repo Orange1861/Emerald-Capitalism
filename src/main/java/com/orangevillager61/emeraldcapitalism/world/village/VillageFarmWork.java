@@ -621,7 +621,8 @@ public final class VillageFarmWork {
         if (!state.is(Blocks.ATTACHED_PUMPKIN_STEM)) {
             return false;
         }
-        BlockPos pumpkin = stemPos.relative(state.getValue(HorizontalDirectionalBlock.FACING).getOpposite());
+        // The attached stem faces the block that holds its fruit.
+        BlockPos pumpkin = stemPos.relative(state.getValue(HorizontalDirectionalBlock.FACING));
         return isAttachedPumpkin(level, pumpkin) && addAttachedPumpkinWork(pumpkin, gameTime);
     }
 

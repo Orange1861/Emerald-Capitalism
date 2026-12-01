@@ -164,6 +164,19 @@ public final class FarmerWorkBehaviorGameTests {
                 }
             }
         }
+        // Free will would let the farmer wander off the narrow strip before it starts.
+        for (int x = 0; x <= farthest; x++) {
+            for (int y = 1; y <= 3; y++) {
+                level.setBlock(origin.offset(x, y, -1), Blocks.STONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(x, y, 6), Blocks.STONE.defaultBlockState(), 3);
+            }
+        }
+        for (int z = 0; z < 6; z++) {
+            for (int y = 1; y <= 3; y++) {
+                level.setBlock(origin.offset(-1, y, z), Blocks.STONE.defaultBlockState(), 3);
+                level.setBlock(origin.offset(farthest + 1, y, z), Blocks.STONE.defaultBlockState(), 3);
+            }
+        }
         List<ChunkPos> forced = new ArrayList<>();
         for (int x = origin.getX() >> 4; x <= (origin.getX() + farthest) >> 4; x++) {
             for (int z = origin.getZ() >> 4; z <= (origin.getZ() + 6) >> 4; z++) {
@@ -305,7 +318,7 @@ public final class FarmerWorkBehaviorGameTests {
         }
     }
 
-    private static VillageRecord village(GameTestHelper helper) {
+    static VillageRecord village(GameTestHelper helper) {
         BlockPos min = helper.absolutePos(new BlockPos(0, 0, 0));
         BlockPos max = helper.absolutePos(new BlockPos(19, 3, 19));
         return VillageRegistryData.get(helper.getLevel()).getOrCreateVillage(UUID.randomUUID(),

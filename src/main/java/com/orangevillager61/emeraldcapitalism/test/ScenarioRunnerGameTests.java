@@ -224,6 +224,24 @@ public final class ScenarioRunnerGameTests {
                 "drained", "harvested", "replanted", "repaired");
     }
 
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_farmer_pumpkins", timeoutTicks = 5_000)
+    public static void farmerPumpkinSceneHarvestsAttachedPumpkinsAndBakesBread(GameTestHelper helper) {
+        runJobScene(helper, "farmer_pumpkins", List.of(), "drained", "pumpkins", "bread", "loose");
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_farmer_mixed", timeoutTicks = 7_000)
+    public static void farmerMixedWorkSceneFinishesEveryKindOfWork(GameTestHelper helper) {
+        runJobScene(helper, "farmer_mixed_work", List.of(),
+                "drained", "harvested", "replanted", "repaired", "pumpkins", "bread", "loose");
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_farmer_mixed_panic", timeoutTicks = 9_000)
+    public static void interruptedFarmerMixedWorkSceneIsStillFinished(GameTestHelper helper) {
+        runJobScene(helper, "farmer_mixed_work",
+                List.of(new Step("midway", "panic"), new Step("panic", "calm")),
+                "drained", "harvested", "replanted", "repaired", "pumpkins", "bread", "loose");
+    }
+
     @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_begging_reachable", timeoutTicks = 4_000)
     public static void beggingSceneSharesFoodOnce(GameTestHelper helper) {
         runJobScene(helper, "begging_reachable", List.of(), "once", "tried", "transferred");

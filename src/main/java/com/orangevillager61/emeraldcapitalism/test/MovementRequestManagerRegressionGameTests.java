@@ -2,7 +2,6 @@ package com.orangevillager61.emeraldcapitalism.test;
 
 import com.orangevillager61.emeraldcapitalism.Config;
 import com.orangevillager61.emeraldcapitalism.behavior.BrainMovementIntent;
-import com.orangevillager61.emeraldcapitalism.entity.ai.HarvestPumpkinGoal;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestManager;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestHandle;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestOutcome;
@@ -163,8 +162,23 @@ public final class MovementRequestManagerRegressionGameTests {
         farmer.getBrain().eraseMemory(MemoryModuleType.PATH);
         farmer.getBrain().eraseMemory(MemoryModuleType.LOOK_TARGET);
         farmer.getBrain().eraseMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE);
-        HarvestPumpkinGoal pumpkinGoal = new HarvestPumpkinGoal(farmer);
-        farmer.goalSelector.addGoal(0, pumpkinGoal);
+        farmer.getBrain().setActiveActivityIfPossible(net.minecraft.world.entity.schedule.Activity.WORK);
+        com.orangevillager61.emeraldcapitalism.world.village.VillageRecord village =
+                com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData
+                        .get(helper.getLevel()).getOrCreateVillage(java.util.UUID.randomUUID(),
+                                helper.absolutePos(farmerJobSite),
+                                new net.minecraft.world.phys.AABB(
+                                        helper.absolutePos(new BlockPos(0, 0, 0)).getX(), -64.0D,
+                                        helper.absolutePos(new BlockPos(0, 0, 0)).getZ(),
+                                        helper.absolutePos(new BlockPos(20, 0, 20)).getX(), 320.0D,
+                                        helper.absolutePos(new BlockPos(20, 0, 20)).getZ()));
+        village.addMember(new com.orangevillager61.emeraldcapitalism.world.village.VillagerPOIRecord(
+                farmer.getUUID(), farmer.getName().getString(), "FARMER",
+                null, null, null, farmer.getHealth(),
+                com.orangevillager61.emeraldcapitalism.world.village.VillagerPOIRecord.Status.ACTIVE,
+                0, helper.getLevel().getGameTime()));
+        village.refreshFarmerRoster(farmer);
+        village.farmWork().addAttachedPumpkinWork(helper.absolutePos(pumpkin), helper.getLevel().getGameTime());
         long previousDayTime = helper.getLevel().getDayTime();
         boolean previousMobGriefing = helper.getLevel().getGameRules()
                 .getBoolean(GameRules.RULE_MOBGRIEFING);
@@ -175,14 +189,14 @@ public final class MovementRequestManagerRegressionGameTests {
         PerformanceTimingCounters.EventCountingScope eventScope =
                 PerformanceTimingCounters.beginEventCountingScope();
         BoatJourneyProgress progress = new BoatJourneyProgress(
-                farmer, pumpkinGoal, helper.absolutePos(pumpkin),
+                farmer, helper.absolutePos(pumpkin),
                 previousBoatAvoidance, eventScope, previousMobGriefing,
                 previousDayTime, before);
         try {
             Config.enableBoatAvoidance = false;
             helper.getLevel().getGameRules().getRule(GameRules.RULE_MOBGRIEFING)
                     .set(true, helper.getLevel().getServer());
-            helper.getLevel().setDayTime(1_000L);
+            helper.getLevel().setDayTime(2_500L);
             helper.runAfterDelay(1, () -> awaitPumpkinWorkRoute(helper, progress, 220));
             helper.runAfterDelay(680, () -> {
                 if (!progress.finished) {
@@ -912,12 +926,10 @@ public final class MovementRequestManagerRegressionGameTests {
                                               BoatJourneyProgress progress,
                                               int remainingTicks) {
         try {
-            MovementRequestHandle active = MovementRequestManager.activeHandle(progress.farmer);
             Path path = progress.farmer.getBrain().getMemory(MemoryModuleType.PATH).orElse(null);
-            if (active != null && active.owner().equals("emeraldcapitalism:pumpkin_harvest")
-                    && path != null && path == progress.farmer.getNavigation().getPath()
-                    && !path.isDone()) {
-                progress.initialWorkGeneration = active.generation();
+            if ("emeraldcapitalism:farmer_work".equals(BrainMovementIntent.ownerOf(progress.farmer.getBrain()
+                            .getMemory(MemoryModuleType.WALK_TARGET).orElse(null)))
+                    && path != null && !path.isDone()) {
                 progress.initialPosition = progress.farmer.position();
                 // Place the threat from the observed live-route position. A
                 // fixed point could be behind a farmer that had already
@@ -933,21 +945,16 @@ public final class MovementRequestManagerRegressionGameTests {
                 return;
             }
             if (remainingTicks <= 0) {
-                MovementRequestHandle currentActive =
-                        MovementRequestManager.activeHandle(progress.farmer);
                 WalkTarget walkTarget = progress.farmer.getBrain()
                         .getMemory(MemoryModuleType.WALK_TARGET).orElse(null);
                 Path currentPath = progress.farmer.getBrain()
                         .getMemory(MemoryModuleType.PATH).orElse(null);
-                boolean goalEligible = progress.pumpkinGoal.canUse();
                 boolean mobGriefing = helper.getLevel().getGameRules()
                         .getBoolean(GameRules.RULE_MOBGRIEFING);
                 progress.finish();
-                helper.fail("production pumpkin work did not establish a live MoveToTargetSink route: pos="
+                helper.fail("farmer pumpkin work did not establish a live MoveToTargetSink route: pos="
                         + progress.farmer.blockPosition() + ", pumpkin="
-                        + helper.getLevel().getBlockState(progress.pumpkin) + ", active=" + currentActive
-                        + ", goalTarget=" + progress.pumpkinGoal.getTargetPos()
-                        + ", goalEligible=" + goalEligible
+                        + helper.getLevel().getBlockState(progress.pumpkin)
                         + ", mobGriefing=" + mobGriefing
                         + ", walkTarget=" + walkTarget + ", path=" + currentPath);
                 return;
@@ -1009,9 +1016,6 @@ public final class MovementRequestManagerRegressionGameTests {
                 helper.assertFalse(BrainMovementIntent.isPublishedIntent(progress.farmer.getBrain()
                                 .getMemory(MemoryModuleType.WALK_TARGET).orElse(null)),
                         "the boat intent's walk target outlived the boat");
-                helper.assertTrue(MovementRequestManager.terminalCount(progress.farmer,
-                                MovementRequestTerminationReason.ARRIVED) >= 1L,
-                        "resumed production work did not record a completed movement leg");
                 helper.succeed();
                 progress.finish();
                 return;
@@ -1020,11 +1024,7 @@ public final class MovementRequestManagerRegressionGameTests {
             if (remainingTicks <= 0) {
                 progress.finish();
                 helper.fail("pumpkin work did not resume after the boat threat left: position="
-                        + progress.farmer.blockPosition() + ", goalTarget="
-                        + progress.pumpkinGoal.getTargetPos() + ", latest="
-                        + MovementRequestManager.lastPublishedHandle(progress.farmer)
-                        + ", active=" + MovementRequestManager.activeHandle(progress.farmer)
-                        + ", walkTarget=" + progress.farmer.getBrain()
+                        + progress.farmer.blockPosition() + ", walkTarget=" + progress.farmer.getBrain()
                         .getMemory(MemoryModuleType.WALK_TARGET).orElse(null));
                 return;
             }
@@ -1378,7 +1378,6 @@ public final class MovementRequestManagerRegressionGameTests {
 
     private static final class BoatJourneyProgress {
         private final Villager farmer;
-        private final HarvestPumpkinGoal pumpkinGoal;
         private final BlockPos pumpkin;
         private final boolean previousBoatAvoidance;
         private final PerformanceTimingCounters.EventCountingScope eventScope;
@@ -1392,7 +1391,7 @@ public final class MovementRequestManagerRegressionGameTests {
         private boolean escapePublished;
         private boolean finished;
 
-        private BoatJourneyProgress(Villager farmer, HarvestPumpkinGoal pumpkinGoal,
+        private BoatJourneyProgress(Villager farmer,
                                    BlockPos pumpkin,
                                    boolean previousBoatAvoidance,
                                    PerformanceTimingCounters.EventCountingScope eventScope,
@@ -1400,7 +1399,6 @@ public final class MovementRequestManagerRegressionGameTests {
                                    Map<PerformanceTimingCounters.Operation,
                                            PerformanceTimingCounters.Snapshot> before) {
             this.farmer = farmer;
-            this.pumpkinGoal = pumpkinGoal;
             this.pumpkin = pumpkin;
             this.previousBoatAvoidance = previousBoatAvoidance;
             this.eventScope = eventScope;

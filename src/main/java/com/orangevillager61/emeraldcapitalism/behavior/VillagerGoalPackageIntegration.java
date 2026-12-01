@@ -2,6 +2,7 @@ package com.orangevillager61.emeraldcapitalism.behavior;
 
 import com.google.common.collect.ImmutableList;
 import com.mojang.datafixers.util.Pair;
+import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerBreadBehavior;
 import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerWorkBehavior;
 import com.orangevillager61.emeraldcapitalism.entity.ai.LumberjackWorkBehavior;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
@@ -103,6 +104,8 @@ public final class VillagerGoalPackageIntegration {
             List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> farmer = new ArrayList<>(common);
             addIfMissing(farmer, FarmerWorkBehavior.class,
                     FarmerWorkBehavior.PRIORITY, FarmerWorkBehavior::new);
+            addIfMissing(farmer, FarmerBreadBehavior.class,
+                    FarmerBreadBehavior.PRIORITY, FarmerBreadBehavior::new);
             return ImmutableList.copyOf(farmer);
         }
         if (!banker && !lumberjack) {
