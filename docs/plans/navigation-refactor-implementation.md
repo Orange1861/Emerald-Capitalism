@@ -462,6 +462,14 @@ movement intent without `MovementRequestManager`, and begging has its two fixes 
 and WORK placements. The developer's in-game check passed and marked the step complete on
 2026-12-01; see the [step 8 ledger](../qa/navigation/step-8-fear-and-begging.md).
 
+**Step 9 status (2026-12-01).** B2 (the farm queue split) and the work-item schema are committed
+alone. The farmer's crop harvest, farmland repair, pumpkin harvest, and bread run on the Brain with
+claims in the village `ClaimLedger`; farmer work is dispatched by job-site distance with no
+32-block limit; and `HarvestQueuedCropGoal`, `ReplenishFarmlandGoal`, `HarvestPumpkinGoal`, and
+`FarmerBreadConversionGoal` are deleted. Automated checks pass on both versions apart from the
+baseline failures. The developer's in-game check is **BLOCKED (developer)** and B4 repeat capture is
+pending, so the step is not done; see the [step 9 ledger](../qa/navigation/step-9-farmer.md).
+
 Notes on individual steps:
 
 - **Step 8 comes first** because these are already Brain behaviors and need only
