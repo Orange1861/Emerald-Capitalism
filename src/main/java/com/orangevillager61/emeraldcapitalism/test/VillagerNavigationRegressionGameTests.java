@@ -1,6 +1,9 @@
 package com.orangevillager61.emeraldcapitalism.test;
 
-import com.orangevillager61.emeraldcapitalism.entity.ai.HarvestPumpkinGoal;
+import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerWorkBehavior;
+import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
+import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
+import com.orangevillager61.emeraldcapitalism.world.village.VillagerPOIRecord;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestHandle;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestManager;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestTerminationReason;
@@ -10,6 +13,11 @@ import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerNavigationWatchd
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.ai.memory.WalkTarget;
+import net.minecraft.world.entity.schedule.Activity;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.Entity;
@@ -29,6 +37,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /** Regression coverage for bounded navigation, ladder exits, pumpkin retries, and watchdog progress. */
 @GameTestHolder("emeraldcapitalism")
@@ -100,10 +109,7 @@ public final class VillagerNavigationRegressionGameTests {
                 .setValue(HorizontalDirectionalBlock.FACING, Direction.NORTH));
         helper.setBlock(pumpkinStem.above(), Blocks.STONE.defaultBlockState());
 
-        Villager farmer = helper.spawn(EntityType.VILLAGER, 3, 1, 1);
-        farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
-        farmer.setOnGround(true);
-        helper.runAfterDelay(1, () -> verifyOuterNavigationCandidate(helper, farmer, pumpkin));
+        helper.runAfterDelay(1, () -> verifyOuterNavigationCandidate(helper, pumpkin));
     }
 
     @GameTest(template = "empty_20x3x20", batch = "ecap_navigation_regressions", timeoutTicks = 700)
@@ -115,21 +121,9 @@ public final class VillagerNavigationRegressionGameTests {
         installFloor(helper, 20);
         installAttachedPumpkin(helper, localPumpkin);
 
-        // This is deliberately a normal villager with normal goal/brain
-        // registration. No goal is installed manually and the actor is never
-        // moved to the selected endpoint after the journey starts.
-        Villager farmer = helper.spawn(EntityType.VILLAGER, 2, 1, 1);
-        farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
-        farmer.setVillagerXp(1);
-        farmer.setOnGround(true);
-        // Normal villager work is schedule-gated; 1000 is before the work
-        // window and makes this fixture measure idle scheduling instead of
-        // navigation. Keep the actor in the daytime work window.
-        helper.getLevel().setDayTime(5_000L);
-        farmer.refreshBrain(helper.getLevel());
-        helper.assertTrue(farmer.goalSelector.getAvailableGoals().stream()
-                        .anyMatch(wrapper -> wrapper.getGoal() instanceof HarvestPumpkinGoal),
-                "normal villager registration did not install the pumpkin goal");
+        // A normal villager with its ordinary Brain: the village work is a behavior of the
+        // farmer's WORK package, and the actor is never moved after the journey starts.
+        Villager farmer = spawnNormalFarmer(helper, new BlockPos(2, 1, 1));
         BlockPos absolutePumpkin = helper.absolutePos(localPumpkin);
         awaitAutonomousPumpkinHarvest(helper, farmer, absolutePumpkin, 680);
     }
@@ -262,9 +256,22 @@ public final class VillagerNavigationRegressionGameTests {
                 GlobalPos.of(helper.getLevel().dimension(),
                         helper.absolutePos(new BlockPos(1, 1, 1))));
         farmer.setOnGround(true);
-        helper.assertTrue(farmer.goalSelector.getAvailableGoals().stream()
-                        .anyMatch(wrapper -> wrapper.getGoal() instanceof HarvestPumpkinGoal),
-                "normal villager registration did not install the pumpkin goal");
+        farmer.getBrain().setActiveActivityIfPossible(Activity.WORK);
+        ServerLevel level = helper.getLevel();
+        level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING).set(true, level.getServer());
+        BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+        VillageRecord village = VillageRegistryData.get(level).getVillageFor(origin);
+        if (village == null) {
+            village = VillageRegistryData.get(level).getOrCreateVillage(UUID.randomUUID(),
+                    helper.absolutePos(new BlockPos(1, 1, 1)),
+                    new AABB(origin.getX() - 4.0D, origin.getY() - 4.0D, origin.getZ() - 4.0D,
+                            origin.getX() + 24.0D, origin.getY() + 24.0D, origin.getZ() + 24.0D));
+        }
+        village.addMember(new VillagerPOIRecord(farmer.getUUID(), farmer.getName().getString(), "FARMER",
+                null, null, null, farmer.getHealth(), VillagerPOIRecord.Status.ACTIVE, 0,
+                level.getGameTime()));
+        village.refreshFarmerRoster(farmer);
+        village.farmWork().discoverAttachedPumpkins(level, 64, level.getGameTime());
         return farmer;
     }
 
@@ -285,7 +292,7 @@ public final class VillagerNavigationRegressionGameTests {
             helper.assertTrue(progress.sawSupportedCollisionFreeFooting,
                     "real farmer harvested the target without supported collision-free footing beyond the ladder");
             // The target is deliberately beyond the ladder and the normal
-            // HarvestPumpkinGoal has just completed its real interaction. That
+            // The farmer work behavior has just completed its real interaction. That
             // completion is the durable route-exit assertion; the sampled
             // position is retained only as diagnostic progress because a
             // villager may take its next ordinary step in the same server tick.
@@ -656,104 +663,31 @@ public final class VillagerNavigationRegressionGameTests {
         }
     }
 
-    private static void verifyOuterNavigationCandidate(GameTestHelper helper, Villager farmer,
-                                                        BlockPos pumpkin) {
+    private static void verifyOuterNavigationCandidate(GameTestHelper helper, BlockPos pumpkin) {
+        ServerLevel level = helper.getLevel();
         BlockPos absolutePumpkin = helper.absolutePos(pumpkin);
-        farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
-        farmer.setOnGround(true);
-        HarvestPumpkinGoal goal = new HarvestPumpkinGoal(farmer);
-        helper.assertTrue(goal.canUse(), "farmer did not select the attached pumpkin");
-        BlockPos selected = VillagerNavigationTargets.findReachableTarget(
-                farmer, absolutePumpkin, 2);
-        helper.assertTrue(selected != null && selected.getX() == absolutePumpkin.getX() - 1,
-                "bounded search did not reserve an outer standing candidate: " + selected
-                        + " at=" + farmer.blockPosition());
+        level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING).set(true, level.getServer());
+        VillageRecord village = FarmerWorkBehaviorGameTests.village(helper);
+        village.farmWork().addAttachedPumpkinWork(absolutePumpkin, level.getGameTime());
+        Villager farmer = FarmerWorkBehaviorGameTests.farmer(helper, village, new BlockPos(3, 1, 1));
+        FarmerWorkBehaviorGameTests.workableNow(helper, farmer);
+        FarmerWorkBehavior behavior = new FarmerWorkBehavior();
+        helper.assertTrue(behavior.tryStart(level, farmer, level.getGameTime()),
+                "farmer did not select the attached pumpkin");
+        WalkTarget target = farmer.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElse(null);
+        helper.assertTrue(target != null
+                        && target.getTarget().currentBlockPosition().equals(absolutePumpkin.west()),
+                "the route did not end at the pumpkin's one open neighbor: "
+                        + (target == null ? null : target.getTarget().currentBlockPosition()));
 
-        goal.start();
-        farmer.moveTo(selected.getX() + 0.5D, selected.getY(), selected.getZ() + 0.5D,
-                0.0F, 0.0F);
-        goal.tick();
-        helper.assertTrue(helper.getLevel().getBlockState(absolutePumpkin).isAir(),
+        BlockPos selected = absolutePumpkin.west();
+        farmer.moveTo(selected.getX() + 0.5D, selected.getY(), selected.getZ() + 0.5D, 0.0F, 0.0F);
+        behavior.tickOrStop(level, farmer, level.getGameTime() + 1);
+        helper.assertTrue(level.getBlockState(absolutePumpkin).isAir(),
                 "the selected navigation endpoint did not allow the farmer to execute the job");
-        goal.stop();
+        helper.assertTrue(farmer.getInventory().countItem(net.minecraft.world.item.Items.PUMPKIN) > 0,
+                "the harvested pumpkin did not reach the farmer's inventory");
         helper.succeed();
-    }
-
-    @GameTest(template = "empty_20x3x20", batch = "ecap_navigation_regressions", timeoutTicks = 260)
-    public static void inaccessiblePumpkinCooldownAllowsFartherTargetAndExpires(GameTestHelper helper) {
-        BlockPos nearby = new BlockPos(6, 1, 1);
-        BlockPos farther = new BlockPos(12, 1, 1);
-        installFloor(helper, 20);
-        installAttachedPumpkin(helper, nearby);
-        installAttachedPumpkin(helper, farther);
-        BlockPos absoluteNearby = helper.absolutePos(nearby);
-        helper.assertTrue(helper.getLevel().getBlockState(absoluteNearby).is(Blocks.PUMPKIN)
-                        && helper.getLevel().getBlockState(absoluteNearby.relative(Direction.SOUTH))
-                        .is(Blocks.ATTACHED_PUMPKIN_STEM)
-                        && helper.getLevel().getBlockState(absoluteNearby.relative(Direction.SOUTH))
-                        .getValue(HorizontalDirectionalBlock.FACING) == Direction.NORTH,
-                "nearby pumpkin fixture lost its attached stem: "
-                        + helper.getLevel().getBlockState(absoluteNearby.relative(Direction.SOUTH)));
-
-        // Remove every standing cell in the nearby target's search cube while
-        // leaving the farther plant on the open side of the structure.
-        for (int x = 4; x <= 8; x++) {
-            for (int z = -1; z <= 3; z++) {
-                if (x == nearby.getX() && z == nearby.getZ()) {
-                    continue;
-                }
-                if (x == nearby.getX() && z == nearby.getZ() + 1) {
-                    helper.setBlock(new BlockPos(x, 2, z), Blocks.STONE.defaultBlockState());
-                    continue;
-                }
-                helper.setBlock(new BlockPos(x, 1, z), Blocks.STONE.defaultBlockState());
-                helper.setBlock(new BlockPos(x, 2, z), Blocks.STONE.defaultBlockState());
-            }
-        }
-        helper.setBlock(nearby.relative(Direction.SOUTH), Blocks.ATTACHED_PUMPKIN_STEM.defaultBlockState()
-                .setValue(HorizontalDirectionalBlock.FACING, Direction.NORTH));
-        helper.setBlock(nearby.relative(Direction.SOUTH).above(), Blocks.STONE.defaultBlockState());
-
-        Villager farmer = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 1, 1, 1);
-        farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
-        HarvestPumpkinGoal goal = new HarvestPumpkinGoal(farmer);
-        helper.assertTrue(goal.canUse(), "nearby inaccessible pumpkin was not selected for the first attempt");
-        helper.assertValueEqual(goal.getTargetPos(), helper.absolutePos(nearby),
-                "the first pumpkin target was not the nearby plant");
-        goal.start();
-        helper.assertTrue(!goal.canContinueToUse(),
-                "a pumpkin without a navigation target remained active");
-        goal.stop();
-
-        helper.assertTrue(goal.canUse(),
-                "a farther reachable pumpkin was not attempted during the failed target cooldown");
-        helper.assertValueEqual(goal.getTargetPos(), helper.absolutePos(farther),
-                "failed nearby pumpkin prevented selection of the farther plant");
-        goal.stop();
-
-        for (int x = 4; x <= 8; x++) {
-            for (int z = -1; z <= 3; z++) {
-                if (x == nearby.getX() && z == nearby.getZ()) {
-                    continue;
-                }
-                if (x == nearby.getX() && z == nearby.getZ() + 1) {
-                    helper.setBlock(new BlockPos(x, 2, z), Blocks.AIR.defaultBlockState());
-                    continue;
-                }
-                helper.setBlock(new BlockPos(x, 1, z), Blocks.AIR.defaultBlockState());
-                helper.setBlock(new BlockPos(x, 2, z), Blocks.AIR.defaultBlockState());
-            }
-        }
-        helper.setBlock(nearby.relative(Direction.SOUTH), Blocks.ATTACHED_PUMPKIN_STEM.defaultBlockState()
-                .setValue(HorizontalDirectionalBlock.FACING, Direction.NORTH));
-        helper.runAfterDelay(120, () -> {
-            helper.assertTrue(goal.canUse(),
-                    "the previously obstructed pumpkin did not become eligible after cooldown expiry");
-            helper.assertValueEqual(goal.getTargetPos(), helper.absolutePos(nearby),
-                    "cooldown expiry did not restore the nearer pumpkin candidate");
-            goal.stop();
-            helper.succeed();
-        });
     }
 
     @GameTest(template = "empty_3x8x3", batch = "ecap_navigation_regressions", timeoutTicks = 450)

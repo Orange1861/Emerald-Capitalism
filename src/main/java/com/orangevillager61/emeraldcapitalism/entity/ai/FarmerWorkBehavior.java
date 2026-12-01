@@ -7,12 +7,15 @@ import com.orangevillager61.emeraldcapitalism.navigation.TaskInterruption;
 import com.orangevillager61.emeraldcapitalism.navigation.TaskLifecycle;
 import com.orangevillager61.emeraldcapitalism.navigation.TaskStage;
 import com.orangevillager61.emeraldcapitalism.navigation.WorkItem;
+import com.orangevillager61.emeraldcapitalism.util.EntityDropUtils;
 import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
 import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
+import com.orangevillager61.emeraldcapitalism.world.village.VillageFarmWork;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageWorkCell;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.ItemTags;
@@ -26,6 +29,7 @@ import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -39,8 +43,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * The farmer's village work as a Brain behavior: harvest and replant a mature crop, and restore
- * trampled farmland. Vanilla's own local farming ({@code HarvestFarmland}, {@code UseBonemeal}
+ * The farmer's village work as a Brain behavior: harvest and replant a mature crop, restore
+ * trampled farmland, and harvest a naturally grown attached pumpkin. Vanilla's own local farming ({@code HarvestFarmland}, {@code UseBonemeal}
  * and {@code WorkAtPoi}) is left in the job-site gate and keeps running whenever this behavior
  * has nothing to do.
  *
@@ -75,7 +79,9 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
     private static final int MAX_ROUTE_RETRIES = 5;
 
     private static final List<WorkItem.Kind> KINDS = List.of(
-            WorkItem.Kind.MATURE_CROP, WorkItem.Kind.FARMLAND_REPAIR);
+            WorkItem.Kind.MATURE_CROP, WorkItem.Kind.FARMLAND_REPAIR, WorkItem.Kind.ATTACHED_PUMPKIN);
+    /** Pumpkins are reached from a neighboring block, so the arrival radius is wider than a crop's. */
+    private static final double PUMPKIN_REACH_SQ = 4.0D;
 
     private final BrainMovementIntent intent = new BrainMovementIntent(
             "emeraldcapitalism:farmer_work", BrainMovementIntent.ORDINARY, JOURNEY_TIMEOUT_TICKS);
@@ -229,6 +235,14 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
             pickNext(level, farmer, gameTime);
             return;
         }
+        if (item.kind() == WorkItem.Kind.ATTACHED_PUMPKIN && !canStorePumpkin(farmer)) {
+            // Nowhere to put it: give the pumpkin back, with no retry hold, and take other work.
+            task.interrupt(TaskInterruption.FULL_INVENTORY);
+            giveUpItem(farmer, gameTime, false);
+            intent.release(farmer);
+            pickNext(level, farmer, gameTime);
+            return;
+        }
         if (inReach(farmer)) {
             interactAndContinue(level, farmer, gameTime);
             return;
@@ -282,7 +296,7 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
         boolean done = switch (item.kind()) {
             case MATURE_CROP -> harvestCrop(level, farmer);
             case FARMLAND_REPAIR -> restoreFarmland(level);
-            case ATTACHED_PUMPKIN -> false;
+            case ATTACHED_PUMPKIN -> harvestPumpkin(level, farmer);
         };
         if (!done) {
             failItem(level, farmer, gameTime, TaskInterruption.TARGET_INVALIDATED);
@@ -314,7 +328,8 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
         WorkItem next = assigned.farmWork().nextWorkItem(farmer.getUUID(), farmer.blockPosition(), KINDS,
                 candidate -> !failedItemsUntil.containsKey(candidate)
                         && (candidate.kind() != WorkItem.Kind.FARMLAND_REPAIR
-                        || assigned.isFarmlandRepairEnabled()));
+                        || assigned.isFarmlandRepairEnabled())
+                        && (candidate.kind() != WorkItem.Kind.ATTACHED_PUMPKIN || canStorePumpkin(farmer)));
         if (next == null) {
             return false;
         }
@@ -369,7 +384,11 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
                 yield village.getMatureCropWorkQueue().contains(pos);
             }
             case FARMLAND_REPAIR -> village.getRepairQueue().contains(pos);
-            case ATTACHED_PUMPKIN -> false;
+            case ATTACHED_PUMPKIN -> {
+                // A pumpkin removed or detached since it was queued is dropped by the validation.
+                village.farmWork().validateAttachedPumpkinWork(level, pos);
+                yield village.farmWork().getAttachedPumpkinWork().contains(pos);
+            }
         };
     }
 
@@ -381,12 +400,45 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
         }
         BlockPos pos = position();
         // A repair target is solid dirt, so the open block above it is what the route ends at.
-        BlockPos destination = item.kind() == WorkItem.Kind.FARMLAND_REPAIR ? pos.above() : pos;
-        intent.walkTo(farmer, destination, SPEED_MODIFIER, CLOSE_ENOUGH, gameTime);
+        BlockPos destination = pos;
+        int closeEnough = CLOSE_ENOUGH;
+        if (item.kind() == WorkItem.Kind.FARMLAND_REPAIR) {
+            destination = pos.above();
+        } else if (item.kind() == WorkItem.Kind.ATTACHED_PUMPKIN) {
+            // The pumpkin is a solid block: the route ends at an open neighbor, or within two of it.
+            BlockPos neighbor = standingNeighbor(farmer, pos);
+            destination = neighbor == null ? pos : neighbor;
+            closeEnough = neighbor == null ? 2 : CLOSE_ENOUGH;
+        }
+        intent.walkTo(farmer, destination, SPEED_MODIFIER, closeEnough, gameTime);
+    }
+
+    /** The open horizontal neighbor of the pumpkin nearest the farmer, or null if none can be stood on. */
+    @Nullable
+    private static BlockPos standingNeighbor(Villager farmer, BlockPos pumpkin) {
+        BlockPos best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            BlockPos candidate = pumpkin.relative(direction);
+            BlockState state = farmer.level().getBlockState(candidate);
+            if (!state.getCollisionShape(farmer.level(), candidate).isEmpty()
+                    || state.is(Blocks.ATTACHED_PUMPKIN_STEM)
+                    || farmer.level().getBlockState(candidate.below())
+                            .getCollisionShape(farmer.level(), candidate.below()).isEmpty()) {
+                continue;
+            }
+            double distance = farmer.blockPosition().distSqr(candidate);
+            if (distance < bestDistance) {
+                best = candidate;
+                bestDistance = distance;
+            }
+        }
+        return best;
     }
 
     private boolean inReach(Villager farmer) {
-        return item != null && farmer.blockPosition().distSqr(position()) <= ARRIVAL_DISTANCE_SQ;
+        return item != null && farmer.blockPosition().distSqr(position())
+                <= (item.kind() == WorkItem.Kind.ATTACHED_PUMPKIN ? PUMPKIN_REACH_SQ : ARRIVAL_DISTANCE_SQ);
     }
 
     // ------------------------------------------------------------------ interactions
@@ -402,6 +454,32 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
                 farmer.getUUID(), pos, replanted);
         VillageRegistryData.get(level).setDirty();
         return true;
+    }
+
+    /** Pumpkins go straight into the villager's inventory; pricing stays with the bank trade path. */
+    private boolean harvestPumpkin(ServerLevel level, Villager farmer) {
+        BlockPos pos = position();
+        if (!VillageFarmWork.isAttachedPumpkin(level, pos) || !canStorePumpkin(farmer)
+                || !level.destroyBlock(pos, false, farmer)) {
+            return false;
+        }
+        village.farmWork().removeAttachedPumpkinWork(pos);
+        ItemStack remainder = farmer.getInventory().addItem(new ItemStack(Items.PUMPKIN));
+        if (!remainder.isEmpty()) {
+            // Capacity was checked on this thread just before, so this should be unreachable.
+            EntityDropUtils.spawn(farmer, level, remainder);
+        }
+        return true;
+    }
+
+    private static boolean canStorePumpkin(Villager farmer) {
+        for (int slot = 0; slot < farmer.getInventory().getContainerSize(); slot++) {
+            ItemStack stack = farmer.getInventory().getItem(slot);
+            if (stack.isEmpty() || (stack.is(Items.PUMPKIN) && stack.getCount() < stack.getMaxStackSize())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean replantWithSeed(ServerLevel level, Villager farmer, BlockPos pos) {

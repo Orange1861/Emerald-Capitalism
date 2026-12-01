@@ -177,6 +177,45 @@ public final class FarmerBankEmploymentGameTests {
         helper.succeed();
     }
 
+    @GameTest(template = "empty_20x3x20")
+    public static void aBankEmployeeFarmerIsNeverGivenAttachedPumpkinWork(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        Site site = site(helper);
+        // Only the pumpkin is left to do.
+        site.village().removeFromRepairQueue(site.work());
+        BlockPos pumpkinLocal = new BlockPos(6, 1, 8);
+        BlockPos pumpkin = helper.absolutePos(pumpkinLocal);
+        helper.setBlock(pumpkinLocal.south().below(), Blocks.FARMLAND.defaultBlockState());
+        helper.setBlock(pumpkinLocal, Blocks.PUMPKIN.defaultBlockState());
+        helper.setBlock(pumpkinLocal.south(), Blocks.ATTACHED_PUMPKIN_STEM.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING,
+                        net.minecraft.core.Direction.NORTH));
+        helper.assertTrue(site.village().farmWork().addAttachedPumpkinWork(pumpkin, level.getGameTime()),
+                "the pumpkin was not queued");
+        Villager employee = farmer(helper, site.village(), new BlockPos(3, 1, 4));
+        helper.assertTrue(site.bank().registerEmployeeFromJob(level, employee, site.bankPos()),
+                "the farmer was not registered as the bank's employee");
+        FarmerWorkBehaviorGameTests.workableNow(helper, employee);
+        level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING)
+                .set(true, level.getServer());
+
+        helper.assertValueEqual(site.village().dispatchFarmerWork(level, level.getGameTime()), 0,
+                "dispatch gave pumpkin work to a bank employee");
+        helper.assertFalse(new FarmerWorkBehavior().tryStart(level, employee, level.getGameTime()),
+                "a bank employee started pumpkin work");
+
+        Villager ordinary = farmer(helper, site.village(), new BlockPos(3, 1, 3));
+        FarmerWorkBehaviorGameTests.workableNow(helper, ordinary);
+        FarmerWorkBehavior work = new FarmerWorkBehavior();
+        helper.assertTrue(work.tryStart(level, ordinary, level.getGameTime() + 1),
+                "the ordinary farmer did not get the pumpkin work");
+        helper.assertTrue(work.currentItem() != null
+                        && work.currentItem().kind() == com.orangevillager61.emeraldcapitalism.navigation
+                        .WorkItem.Kind.ATTACHED_PUMPKIN,
+                "the ordinary farmer holds something other than the pumpkin");
+        helper.succeed();
+    }
+
     private static Site site(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         for (int x = 0; x < 20; x++) {

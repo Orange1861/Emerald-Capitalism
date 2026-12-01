@@ -824,7 +824,8 @@ public class VillageRegistryManager {
     private void discoverAttachedPumpkins() {
         long gameTime = level.getGameTime();
         for (VillageRecord village : registryData.getVillages().values()) {
-            village.farmWork().discoverAttachedPumpkins(level, 1, gameTime);
+            PerformanceTimingCounters.measure(PerformanceTimingCounters.Operation.PUMPKIN_SEARCH,
+                    () -> village.farmWork().discoverAttachedPumpkins(level, 1, gameTime));
             village.farmWork().verifyAttachedPumpkinWork(level, 4);
         }
     }
