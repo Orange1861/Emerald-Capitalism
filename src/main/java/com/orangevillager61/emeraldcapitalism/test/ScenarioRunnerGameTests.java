@@ -1,5 +1,6 @@
 package com.orangevillager61.emeraldcapitalism.test;
 
+import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.tree.CommandNode;
 import com.orangevillager61.emeraldcapitalism.EmeraldCapitalism;
@@ -10,19 +11,28 @@ import com.orangevillager61.emeraldcapitalism.scenario.Scenario;
 import com.orangevillager61.emeraldcapitalism.scenario.Scenario.Status;
 import com.orangevillager61.emeraldcapitalism.scenario.ScenarioCommand;
 import com.orangevillager61.emeraldcapitalism.scenario.ScenarioRunner;
+import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.phys.AABB;
+import net.neoforged.neoforge.common.util.FakePlayerFactory;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Natural-AI coverage for the step 1 scenario runner. The mixed-village test is the standing
@@ -203,12 +213,56 @@ public final class ScenarioRunnerGameTests {
         runJobScene(helper, "lumberjack_shared_furnace", List.of(), "all_batches", "claimed");
     }
 
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_begging_reachable", timeoutTicks = 4_000)
+    public static void beggingSceneSharesFoodOnce(GameTestHelper helper) {
+        runJobScene(helper, "begging_reachable", List.of(), "once", "tried", "transferred");
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_begging_unreachable", timeoutTicks = 4_000)
+    public static void beggingSceneNeverPaysAcrossTheFence(GameTestHelper helper) {
+        runJobScene(helper, "begging_unreachable", List.of(), "unpaid", "tried", "settled");
+    }
+
+    /** The {@code hostile} action is taken by a player standing beside the resident. */
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_fear", timeoutTicks = 4_000)
+    public static void fearSceneFleesEveryThreatAndSettles(GameTestHelper helper) {
+        ServerPlayer player = FakePlayerFactory.get(helper.getLevel(),
+                new GameProfile(UUID.randomUUID(), "ecap-scene-threat"));
+        AABB area = new AABB(helper.absolutePos(BlockPos.ZERO)).expandTowards(
+                MixedVillageScene.SIZE, 4.0D, MixedVillageScene.SIZE);
+        Consumer<String> beforeAction = action -> {
+            if (!"hostile".equals(action)) {
+                return;
+            }
+            Villager resident = helper.getLevel().getEntitiesOfClass(Villager.class, area,
+                    villager -> !villager.isNoAi()).get(0);
+            player.moveTo(resident.getX() - 2.0D, resident.getY(), resident.getZ(), 0.0F, 0.0F);
+            helper.getLevel().addNewPlayer(player);
+        };
+        Runnable removePlayer = () -> {
+            if (player.isAddedToLevel()) {
+                helper.getLevel().removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
+            }
+        };
+        runJobScene(helper, "villager_fear", List.of(new Step("ready", "boat"), new Step("boat", "meet"),
+                new Step("boat", "plague"), new Step("plague", "idle"), new Step("plague", "hostile"),
+                new Step("hostile", "calm")), "calm", player, beforeAction, removePlayer,
+                "ready", "boat", "plague", "hostile");
+    }
+
     /** Loads and starts a scene, takes each step in turn, and requires the named checkpoints. */
     private static void runJobScene(GameTestHelper helper, String id, List<Step> steps, String last,
+                                    String... alsoPassed) {
+        runJobScene(helper, id, steps, last, null, action -> { }, () -> { }, alsoPassed);
+    }
+
+    private static void runJobScene(GameTestHelper helper, String id, List<Step> steps, String last,
+                                    @Nullable Player player, Consumer<String> beforeAction, Runnable cleanup,
                                     String... alsoPassed) {
         long previousDayTime = helper.getLevel().getDayTime();
         BlockPos centre = helper.absolutePos(new BlockPos(MixedVillageScene.SIZE / 2, 1,
                 MixedVillageScene.SIZE / 2));
+        removeLeftoverVillages(helper, centre);
         Scenario scene;
         try {
             scene = ScenarioRunner.load(helper.getLevel(), centre, id);
@@ -222,6 +276,7 @@ public final class ScenarioRunnerGameTests {
             } catch (ScenarioRunner.ScenarioException ignored) {
                 // Already reset by an earlier failure path.
             }
+            cleanup.run();
             helper.getLevel().setDayTime(previousDayTime);
         };
         try {
@@ -231,16 +286,41 @@ public final class ScenarioRunnerGameTests {
             helper.fail("start failed: " + exception.getMessage());
             return;
         }
-        nextStep(helper, scene, steps, 0, last, List.of(alsoPassed), finish);
+        nextStep(helper, scene, steps, 0, last, List.of(alsoPassed), action -> {
+            beforeAction.accept(action);
+            return act(helper, finish, action, player);
+        }, finish);
+    }
+
+    /** Earlier batches may leave a village record reaching into this test area; a scene refuses it. */
+    private static void removeLeftoverVillages(GameTestHelper helper, BlockPos centre) {
+        VillageRegistryData registry = VillageRegistryData.get(helper.getLevel());
+        int half = MixedVillageScene.SIZE / 2;
+        for (BlockPos probe : List.of(centre, centre.offset(-half, -1, -half), centre.offset(half - 1, -1, -half),
+                centre.offset(-half, -1, half - 1), centre.offset(half - 1, -1, half - 1))) {
+            VillageRecord leftover;
+            while ((leftover = registry.getVillageFor(probe)) != null) {
+                try {
+                    registry.removeScenarioVillage(leftover.getVillageId());
+                } catch (IllegalStateException ownsState) {
+                    // A village with generated state stays; shrink it out of the way instead.
+                    leftover.setBoundingBox(new AABB(leftover.getBellPosition()), helper.getLevel());
+                    if (registry.getVillageFor(probe) == leftover) {
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     private static void nextStep(GameTestHelper helper, Scenario scene, List<Step> steps, int index,
-                                 String last, List<String> alsoPassed, Runnable finish) {
+                                 String last, List<String> alsoPassed, Predicate<String> take,
+                                 Runnable finish) {
         String checkpoint = index < steps.size() ? steps.get(index).after() : last;
         awaitCheckpoint(helper, scene, checkpoint, finish, () -> {
             if (index < steps.size()) {
-                if (act(helper, finish, steps.get(index).action(), null)) {
-                    nextStep(helper, scene, steps, index + 1, last, alsoPassed, finish);
+                if (take.test(steps.get(index).action())) {
+                    nextStep(helper, scene, steps, index + 1, last, alsoPassed, take, finish);
                 }
                 return;
             }

@@ -1,11 +1,14 @@
 # How to add a villager job
 
 Use this for any new mod work a villager does, and for each job moved off the old goal system.
-It records what steps 3 to 6 of the [navigation plan](plans/navigation-refactor-implementation.md)
-needed. Update it after every later step (package B1).
+It records what steps 3 to 6 and 8 of the
+[navigation plan](plans/navigation-refactor-implementation.md) needed. Update it after every later
+step (package B1).
 
 Worked examples: `BankerWorkSideBehavior` (small: walk to one spot and hold it) and
-`LumberjackWorkBehavior` (large: claims, stages, furnaces, interruptions).
+`LumberjackWorkBehavior` (large: claims, stages, furnaces, interruptions). For behavior that is
+not a job, see `BegForFoodBehavior` (social, several activities) and `ThreatEscapeBehavior` with
+its two subclasses (safety).
 
 ## 1. One Brain behavior
 
@@ -25,6 +28,10 @@ Worked examples: `BankerWorkSideBehavior` (small: walk to one spot and hold it) 
   removes that gate (`removeJobSiteGate`) and adds plain `WorkAtPoi`.
 - A job done away from the job site also removes vanilla's walk-to-job-site `OneShot`.
 - Other professions' packages must not change. Update the package-contents test.
+- Behavior allowed in several activities gets one instance per package. Each instance takes its
+  activity and checks only that one. State they share (such as an attachment) must stop a second
+  instance from starting before the first has stopped.
+- Safety behavior goes in CORE and runs in every activity.
 
 ## 3. Move by publishing intent
 
@@ -34,6 +41,14 @@ Worked examples: `BankerWorkSideBehavior` (small: walk to one spot and hold it) 
 - Handle `UNREACHABLE`, `TIMED_OUT`, and `REPLACED`. If someone else owns `WALK_TARGET`, wait.
 - Arrival is not completion: check the job's own reach rule before acting.
 - Call `release` in `stop`. It erases only what this behavior published.
+- Give the intent a rank. Jobs use `ORDINARY`. A higher rank is left alone by the legacy movement
+  manager, and `mayPublishOver` is false for every lower rank. From lowest: ordinary work, begging,
+  boat, plague, hostile player, ranged cover. Check `mayPublishOver` in start and continue
+  conditions.
+- Behavior that must not lose its target (a countdown, a flight) republishes it every tick. Vanilla
+  walking to a potential job site writes every tick too, and boat avoidance, which yields, loses
+  to it.
+- Start only while `WALK_TARGET` is absent unless the behavior is allowed to interrupt work.
 
 ## 4. Stages and interruptions
 
@@ -82,6 +97,13 @@ For a job with more than one step, run each journey as one task of `TaskLifecycl
 - Inside `succeedWhen` a failed assertion is retried. Record rule violations in `onEachTick`.
 - Add a scene: extend `PenScene`, register it in `ScenarioRunner`, and add a GameTest that runs it
   through `ScenarioRunnerGameTests.runJobScene`. The manual and automated scene are the same code.
+  An action that needs the player (such as becoming hostile) overrides `performAsPlayer`.
+- Scene checkpoints are sampled every 20 ticks. Judge a state that lasts, or remember that it
+  happened; do not require a momentary position.
+- A component test that drives one behavior over several server ticks calls
+  `removeAllBehaviors` after `refreshBrain`, or the villager runs the same behavior by itself.
+- A natural test that depends on an activity activates it at spawn. Otherwise the villager starts
+  in IDLE and switches a few ticks later.
 - Add the tests to `gradle/regression-coverage.json` and the behavior to
   `gradle/navigation-architecture.json`.
 - Delete the old goal and its registration in the same step.

@@ -12,6 +12,7 @@ import net.minecraft.world.entity.ai.behavior.OneShot;
 import net.minecraft.world.entity.ai.behavior.WorkAtPoi;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
+import net.minecraft.world.entity.schedule.Activity;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -59,18 +60,25 @@ public final class VillagerGoalPackageIntegration {
 
     public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super Villager>>> addIdleBehaviors(
             List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> original) {
-        return ImmutableList.copyOf(original);
+        return withBegging(original, Activity.IDLE);
     }
 
     public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super Villager>>> addMeetBehaviors(
             List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> original) {
-        return ImmutableList.copyOf(original);
+        return withBegging(original, Activity.MEET);
     }
 
     public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super Villager>>> addWorkBehaviors(
             List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> original) {
+        return withBegging(original, Activity.WORK);
+    }
+
+    /** Begging is never placed in REST, PANIC, RAID, or PLAY, so sleep and safety win there. */
+    private static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super Villager>>> withBegging(
+            List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> original, Activity activity) {
         List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> modified = new ArrayList<>(original);
-        addIfMissing(modified, BegForFoodBehavior.class, BEGGING_PRIORITY, BegForFoodBehavior::new);
+        addIfMissing(modified, BegForFoodBehavior.class, BEGGING_PRIORITY,
+                () -> new BegForFoodBehavior(activity));
         return ImmutableList.copyOf(modified);
     }
 

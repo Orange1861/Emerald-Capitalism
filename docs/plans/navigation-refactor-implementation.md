@@ -457,6 +457,11 @@ Step 6 showed that the first passing build is not the end of a job step: 18 late
 the lumberjack before the work in this branch settled, most from in-game checks. Plan at least one
 round of developer-check fixes for every Medium step and more for every Large one.
 
+**Step 8 status (2026-11-30).** Plague avoidance, hostile-player flee, and begging run on the Brain
+movement intent without `MovementRequestManager`, and begging has its two fixes and its IDLE, MEET,
+and WORK placements. The developer's in-game check is outstanding; see the
+[step 8 ledger](../qa/navigation/step-8-fear-and-begging.md).
+
 Notes on individual steps:
 
 - **Step 8 comes first** because these are already Brain behaviors and need only

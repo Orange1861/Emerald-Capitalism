@@ -53,7 +53,7 @@ public final class CoverSeekingFlee implements BehaviorControl<Villager> {
     private final BehaviorControl<Villager> vanilla;
     private final float speedModifier;
     private final BrainMovementIntent intent =
-            new BrainMovementIntent("emeraldcapitalism:ranged_cover", true, 100L);
+            new BrainMovementIntent("emeraldcapitalism:ranged_cover", BrainMovementIntent.RANGED_COVER, 100L);
     @Nullable
     private BlockPos cover;
     private long coverChosenAt = Long.MIN_VALUE;

@@ -54,7 +54,7 @@ public final class BankerWorkSideBehavior extends Behavior<Villager> implements 
     private static final long JOURNEY_TIMEOUT_TICKS = 400L;
 
     private final BrainMovementIntent intent = new BrainMovementIntent(
-            "emeraldcapitalism:banker_work_side", false, JOURNEY_TIMEOUT_TICKS);
+            "emeraldcapitalism:banker_work_side", BrainMovementIntent.ORDINARY, JOURNEY_TIMEOUT_TICKS);
     @Nullable
     private BankBlockEntity bank;
     private long nextStartTick = Long.MIN_VALUE;

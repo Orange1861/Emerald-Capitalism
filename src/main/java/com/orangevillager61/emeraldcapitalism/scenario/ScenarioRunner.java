@@ -53,6 +53,11 @@ public final class ScenarioRunner {
         builders.put(LumberjackTreeScene.TALL_ID, (level, origin) ->
                 new LumberjackTreeScene(LumberjackTreeScene.TALL_ID, level, origin));
         builders.put(LumberjackFurnaceScene.ID, LumberjackFurnaceScene::new);
+        builders.put(FearScene.ID, FearScene::new);
+        builders.put(BeggingScene.REACHABLE_ID, (level, origin) ->
+                new BeggingScene(BeggingScene.REACHABLE_ID, level, origin));
+        builders.put(BeggingScene.UNREACHABLE_ID, (level, origin) ->
+                new BeggingScene(BeggingScene.UNREACHABLE_ID, level, origin));
         return builders;
     }
 
