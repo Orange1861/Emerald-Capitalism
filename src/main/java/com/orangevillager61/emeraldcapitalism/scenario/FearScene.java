@@ -35,6 +35,9 @@ final class FearScene extends PenScene {
     private static final long IDLE_TIME = 500L;
     private static final BlockPos BELL = new BlockPos(14, 1, 14);
     private static final BlockPos SPAWN = new BlockPos(9, 1, 9);
+    /** The pen's south-west corner, with a rotting villager diagonally across from it. */
+    private static final BlockPos CORNER = new BlockPos(1, 1, 1);
+    private static final BlockPos CORNER_THREAT = new BlockPos(3, 1, 3);
     private static final double THREAT_OFFSET = 1.5D;
     /** Inside the flee range, but clear of the reach at which a boat takes a villager aboard. */
     private static final double BOAT_OFFSET = 3.0D;
@@ -70,6 +73,8 @@ final class FearScene extends PenScene {
         check("boat", 300, 1, () -> boat != null && resident.distanceTo(boat) >= BOAT_SAFE_DISTANCE);
         check("plague", 300, 1, () -> infected != null
                 && resident.distanceTo(infected) >= PLAGUE_SAFE_DISTANCE);
+        // Starting in the corner, the way out leads past the threat; standing still fails.
+        check("corner", 300, 1, () -> infected != null && resident.distanceTo(infected) >= PLAGUE_SAFE_DISTANCE);
         check("hostile", 600, 1, () -> {
             fledPlayer |= "emeraldcapitalism:hostile_player_flee".equals(walkOwner());
             return fledPlayer && hostilePlayer != null
@@ -93,7 +98,7 @@ final class FearScene extends PenScene {
 
     @Override
     public List<String> actions() {
-        return List.of("boat", "plague", "hostile", "calm", "idle", "work", "meet");
+        return List.of("boat", "plague", "corner", "hostile", "calm", "idle", "work", "meet");
     }
 
     @Override
@@ -120,16 +125,19 @@ final class FearScene extends PenScene {
             }
             case "plague" -> {
                 calm();
-                Vec3 pos = besideResident();
-                infected = EntityCreation.create(EntityType.VILLAGER, level);
-                infected.moveTo(pos.x, pos.y, pos.z, 0.0F, 0.0F);
-                infected.setNoAi(true);
-                infected.setInvulnerable(true);
-                infected.addEffect(new MobEffectInstance(ECAPEffects.ZOMBIE_VIRUS,
-                        MobEffectInstance.INFINITE_DURATION, 0, false, false, true));
-                level.addFreshEntity(infected);
+                spawnInfected(besideResident());
                 begin("plague");
                 yield "a rotting villager has appeared; watching for the resident to walk away";
+            }
+            case "corner" -> {
+                calm();
+                Vec3 corner = Vec3.atBottomCenterOf(at(CORNER));
+                resident.stopRiding();
+                resident.teleportTo(corner.x, corner.y, corner.z);
+                spawnInfected(Vec3.atBottomCenterOf(at(CORNER_THREAT)));
+                begin("corner");
+                yield "the resident is in the corner with a rotting villager across from it; watching for it to"
+                        + " run past and reach open ground";
             }
             case "calm" -> {
                 calm();
@@ -157,6 +165,16 @@ final class FearScene extends PenScene {
         fledPlayer = false;
         begin("hostile");
         return "this village is now hostile to you; approach the resident in survival or creative";
+    }
+
+    private void spawnInfected(Vec3 pos) {
+        infected = EntityCreation.create(EntityType.VILLAGER, level);
+        infected.moveTo(pos.x, pos.y, pos.z, 0.0F, 0.0F);
+        infected.setNoAi(true);
+        infected.setInvulnerable(true);
+        infected.addEffect(new MobEffectInstance(ECAPEffects.ZOMBIE_VIRUS,
+                MobEffectInstance.INFINITE_DURATION, 0, false, false, true));
+        level.addFreshEntity(infected);
     }
 
     private String setTime(long time, String activity) {

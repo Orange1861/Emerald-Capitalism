@@ -39,7 +39,6 @@ public class AvoidBoatBehavior extends Behavior<Villager> implements VillagerTas
     private static final double BOAT_DETECTION_RANGE = 8.0D;
     private static final double MIN_SAFE_DISTANCE = 4.5D;
     private static final double PUSH_AWAY_DISTANCE = 3.0D;
-    private static final float SPEED_MODIFIER = 0.7F;
     private static final int CLOSE_ENOUGH = 0;
     private static final long NEARBY_BOAT_LOOKUP_INTERVAL_TICKS = 5L;
     private static final long EMPTY_BOAT_LOOKUP_INTERVAL_TICKS = 20L;
@@ -136,7 +135,7 @@ public class AvoidBoatBehavior extends Behavior<Villager> implements VillagerTas
         BlockPos escape = chooseEscape(villager, boat);
         nextRepickTick = gameTime + REPICK_INTERVAL_TICKS;
         if (escape != null) {
-            intent.walkTo(villager, escape, SPEED_MODIFIER, CLOSE_ENOUGH, gameTime);
+            intent.walkTo(villager, escape, (float) Config.villagerRunSpeedMultiplier, CLOSE_ENOUGH, gameTime);
         }
     }
 

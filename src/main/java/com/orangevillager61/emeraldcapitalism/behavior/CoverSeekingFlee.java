@@ -51,7 +51,6 @@ public final class CoverSeekingFlee implements BehaviorControl<Villager> {
 
     private final MemoryModuleType<? extends LivingEntity> threatMemory;
     private final BehaviorControl<Villager> vanilla;
-    private final float speedModifier;
     private final BrainMovementIntent intent =
             new BrainMovementIntent("emeraldcapitalism:ranged_cover", BrainMovementIntent.RANGED_COVER, 100L);
     @Nullable
@@ -61,13 +60,11 @@ public final class CoverSeekingFlee implements BehaviorControl<Villager> {
     /**
      * @param threatMemory the memory vanilla's mover flees from
      * @param vanilla      vanilla's own mover, run whenever cover is not being sought
-     * @param speedModifier the speed vanilla's mover uses, so cover is reached at panic speed
      */
     public CoverSeekingFlee(MemoryModuleType<? extends LivingEntity> threatMemory,
-                            BehaviorControl<Villager> vanilla, float speedModifier) {
+                            BehaviorControl<Villager> vanilla) {
         this.threatMemory = threatMemory;
         this.vanilla = vanilla;
-        this.speedModifier = speedModifier;
     }
 
     @Override
@@ -96,7 +93,7 @@ public final class CoverSeekingFlee implements BehaviorControl<Villager> {
             intent.release(villager);
             return vanilla.tryStart(level, villager, gameTime);
         }
-        intent.walkTo(villager, cover, speedModifier, 0, gameTime);
+        intent.walkTo(villager, cover, (float) Config.villagerRunSpeedMultiplier, 0, gameTime);
         return true;
     }
 

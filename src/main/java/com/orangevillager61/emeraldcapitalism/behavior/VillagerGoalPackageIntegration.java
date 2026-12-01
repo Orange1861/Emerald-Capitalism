@@ -141,10 +141,8 @@ public final class VillagerGoalPackageIntegration {
      */
     @SuppressWarnings("unchecked")
     public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super Villager>>> addPanicBehaviors(
-            float speedModifier,
             List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> original) {
         List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> modified = new ArrayList<>(original);
-        float fleeSpeed = speedModifier * 1.5F;
         int movers = 0;
         for (int index = 0; index < modified.size() && movers < 2; index++) {
             Pair<Integer, ? extends BehaviorControl<? super Villager>> entry = modified.get(index);
@@ -155,7 +153,7 @@ public final class VillagerGoalPackageIntegration {
                 MemoryModuleType<? extends LivingEntity> threat = movers == 0
                         ? MemoryModuleType.NEAREST_HOSTILE : MemoryModuleType.HURT_BY_ENTITY;
                 modified.set(index, Pair.of(PANIC_MOVER_PRIORITY,
-                        new CoverSeekingFlee(threat, (BehaviorControl<Villager>) entry.getSecond(), fleeSpeed)));
+                        new CoverSeekingFlee(threat, (BehaviorControl<Villager>) entry.getSecond())));
             }
             movers++;
         }

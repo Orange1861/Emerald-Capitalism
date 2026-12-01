@@ -114,7 +114,7 @@ public class VillagerGoalPackagesMixin {
             float speedModifier,
             CallbackInfoReturnable<ImmutableList<Pair<Integer, ? extends BehaviorControl<? super Villager>>>> cir
     ) {
-        cir.setReturnValue(VillagerGoalPackageIntegration.addPanicBehaviors(speedModifier, cir.getReturnValue()));
+        cir.setReturnValue(VillagerGoalPackageIntegration.addPanicBehaviors(cir.getReturnValue()));
     }
 
     @Inject(

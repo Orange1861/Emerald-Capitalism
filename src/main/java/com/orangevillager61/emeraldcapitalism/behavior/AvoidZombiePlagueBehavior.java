@@ -18,11 +18,14 @@ public final class AvoidZombiePlagueBehavior extends ThreatEscapeBehavior<Villag
     private static final double MIN_SAFE_DISTANCE = 6.0D;
     private static final double ESCAPE_DISTANCE = 6.0D;
     private static final int ESCAPE_SEARCH_RADIUS = 3;
-    private static final float SPEED_MODIFIER = 1.3F;
 
     public AvoidZombiePlagueBehavior() {
-        super("emeraldcapitalism:zombie_plague_avoidance", BrainMovementIntent.PLAGUE_AVOIDANCE,
-                SPEED_MODIFIER);
+        super("emeraldcapitalism:zombie_plague_avoidance", BrainMovementIntent.PLAGUE_AVOIDANCE);
+    }
+
+    @Override
+    double safeDistance() {
+        return MIN_SAFE_DISTANCE;
     }
 
     @Override
