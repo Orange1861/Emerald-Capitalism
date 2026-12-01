@@ -245,9 +245,9 @@ public final class ScenarioRunnerGameTests {
             }
         };
         runJobScene(helper, "villager_fear", List.of(new Step("ready", "boat"), new Step("boat", "meet"),
-                new Step("boat", "plague"), new Step("plague", "idle"), new Step("plague", "hostile"),
-                new Step("hostile", "calm")), "calm", player, beforeAction, removePlayer,
-                "ready", "boat", "plague", "hostile");
+                new Step("boat", "plague"), new Step("plague", "corner"), new Step("corner", "idle"),
+                new Step("corner", "hostile"), new Step("hostile", "calm")), "calm", player, beforeAction,
+                removePlayer, "ready", "boat", "plague", "corner", "hostile");
     }
 
     /** Loads and starts a scene, takes each step in turn, and requires the named checkpoints. */

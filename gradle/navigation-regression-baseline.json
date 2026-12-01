@@ -3,14 +3,14 @@
   "description": "Exact Phase 1 navigation regression baseline. These failures are expected only as explicitly assigned later-phase gameplay work; any set difference requires review.",
   "targets": {
     "1.21.1": {
-      "staticGameTestsDiscovered": 404,
-      "gameTestsExecuted": 402,
-      "discoveredTestsSha256": "a01cee28d8bc9fa780558e2bd8b9a7eb78dd0e385bdb75e5276d14b838f36a3f"
+      "staticGameTestsDiscovered": 407,
+      "gameTestsExecuted": 405,
+      "discoveredTestsSha256": "dd50cb96c61cb13fa98292af03bf3384f88362421d396661887ef3b70249b486"
     },
     "1.21.4": {
-      "staticGameTestsDiscovered": 404,
-      "gameTestsExecuted": 402,
-      "discoveredTestsSha256": "a01cee28d8bc9fa780558e2bd8b9a7eb78dd0e385bdb75e5276d14b838f36a3f"
+      "staticGameTestsDiscovered": 407,
+      "gameTestsExecuted": 405,
+      "discoveredTestsSha256": "dd50cb96c61cb13fa98292af03bf3384f88362421d396661887ef3b70249b486"
     }
   },
   "expectedGameplayFailures": [

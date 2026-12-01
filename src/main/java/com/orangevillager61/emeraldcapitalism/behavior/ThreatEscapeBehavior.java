@@ -1,5 +1,6 @@
 package com.orangevillager61.emeraldcapitalism.behavior;
 
+import com.orangevillager61.emeraldcapitalism.Config;
 import com.orangevillager61.emeraldcapitalism.entity.ai.ActiveVillagerTasks;
 import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerTaskSource;
 import net.minecraft.core.BlockPos;
@@ -8,11 +9,15 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 import javax.annotation.Nonnull;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -36,24 +41,33 @@ abstract class ThreatEscapeBehavior<T extends LivingEntity> extends Behavior<Vil
     private static final int MAX_RUN_TICKS = 80;
     /** Rotations of the straight-away direction, advanced while the walk sink cannot reach a pick. */
     private static final double[] DETOUR_ANGLES = {0.0D, 1.05D, -1.05D, 2.1D, -2.1D};
+    /** Turns away from the straight-away direction that still lead away from the threat. */
+    private static final double[] FORWARD_TURNS = {0.0D, Math.PI / 4.0D, Math.PI / 2.0D};
+    /** Turns that lead back past the threat, tried only when nothing ahead is safe. */
+    private static final double[] BREAKOUT_TURNS = {Math.PI * 0.75D, Math.PI};
+    /** A pick beyond the safe distance by this much is no better than one just past it. */
+    private static final double DISTANCE_SCORE_MARGIN = 4.0D;
+    private static final double TURN_COST_PER_RADIAN = 0.5D;
+    /** Keeps a villager running along one side of a wall instead of switching every repick. */
+    private static final double SAME_SIDE_BONUS = 0.75D;
 
     private final BrainMovementIntent intent;
-    private final float speedModifier;
     @Nullable
     private T cachedThreat;
     private long nextThreatLookupTick = Long.MIN_VALUE;
     private long nextRepickTick = Long.MIN_VALUE;
     private int detour;
+    /** The side, +1 or -1, of the last turn away from the straight line. */
+    private int preferredSide = 1;
     /** Set when no escape position existed, so a boxed-in villager does not rescan every tick. */
     private long noEscapeUntil = Long.MIN_VALUE;
 
-    ThreatEscapeBehavior(String owner, int rank, float speedModifier) {
+    ThreatEscapeBehavior(String owner, int rank) {
         super(Map.of(
                 MemoryModuleType.WALK_TARGET, MemoryStatus.REGISTERED,
                 MemoryModuleType.LOOK_TARGET, MemoryStatus.REGISTERED
         ), MIN_RUN_TICKS, MAX_RUN_TICKS);
         this.intent = new BrainMovementIntent(owner, rank, MAX_RUN_TICKS);
-        this.speedModifier = speedModifier;
     }
 
     /** Whether this villager flees this kind of threat at all right now. */
@@ -69,9 +83,20 @@ abstract class ThreatEscapeBehavior<T extends LivingEntity> extends Behavior<Vil
     /** Whether the threat is close enough to keep walking away from. */
     abstract boolean isWithinFleeRange(Villager villager, T threat);
 
-    /** A standing position away from the threat along {@code away}, or null when there is none. */
+    /** The distance from the threat at which the villager counts as safe. */
+    abstract double safeDistance();
+
+    /**
+     * A standing position at least {@link #safeDistance} from the threat, found by heading along
+     * {@code away}, or null when there is none in that direction.
+     */
     @Nullable
     abstract BlockPos chooseEscape(Villager villager, T threat, Vec3 away);
+
+    /** How much a subclass favours {@code spot} over another equally far from the threat. */
+    double preference(BlockPos spot) {
+        return 0.0D;
+    }
 
     /** Drops subclass lookup state when the flight ends. */
     void forgetThreatContext() {
@@ -104,6 +129,7 @@ abstract class ThreatEscapeBehavior<T extends LivingEntity> extends Behavior<Vil
         cachedThreat = null;
         nextThreatLookupTick = Long.MIN_VALUE;
         nextRepickTick = Long.MIN_VALUE;
+        preferredSide = 1;
         forgetThreatContext();
     }
 
@@ -125,7 +151,7 @@ abstract class ThreatEscapeBehavior<T extends LivingEntity> extends Behavior<Vil
         if (current != null && gameTime < nextRepickTick) {
             // Safety outranks whatever overwrote the target since the last pick.
             if (!current.equals(villager.blockPosition())) {
-                intent.walkTo(villager, current, speedModifier, 0, gameTime);
+                intent.walkTo(villager, current, runSpeed(), 0, gameTime);
             }
             return;
         }
@@ -133,14 +159,106 @@ abstract class ThreatEscapeBehavior<T extends LivingEntity> extends Behavior<Vil
                 && villager.getBrain().hasMemoryValue(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE);
         detour = unreachable ? (detour + 1) % DETOUR_ANGLES.length : 0;
         nextRepickTick = gameTime + REPICK_INTERVAL_TICKS;
-        BlockPos escape = chooseEscape(villager, threat,
-                awayFrom(villager, threat, DETOUR_ANGLES[detour]));
+        BlockPos escape = pickEscape(villager, threat, DETOUR_ANGLES[detour]);
         if (escape != null) {
-            intent.walkTo(villager, escape, speedModifier, 0, gameTime);
+            intent.walkTo(villager, escape, runSpeed(), 0, gameTime);
         } else {
             intent.release(villager);
             noEscapeUntil = gameTime + REPICK_INTERVAL_TICKS;
         }
+    }
+
+    private static float runSpeed() {
+        return (float) Config.villagerRunSpeedMultiplier;
+    }
+
+    /** One candidate escape, scored, with the turn from the straight line that found it. */
+    private record Escape(BlockPos spot, double score, int side, double turn, boolean clearRun) {
+    }
+
+    /**
+     * The best escape from a fan of directions around the straight line away from the threat.
+     * Directions that keep moving away are tried first, and only a spot with an open straight run
+     * to it counts, so a spot behind a wall is not chosen. Against a wall or in a corner no such
+     * spot lies ahead, so the villager then runs past the threat to open ground: being caught for a
+     * moment on the way beats standing still in the corner. With no open run anywhere the best
+     * block-state pick is used, as before.
+     */
+    @Nullable
+    private BlockPos pickEscape(Villager villager, T threat, double baseAngle) {
+        List<Escape> ahead = candidates(villager, threat, baseAngle, FORWARD_TURNS);
+        Escape choice = best(ahead, true);
+        List<Escape> behind = List.of();
+        if (choice == null) {
+            behind = candidates(villager, threat, baseAngle, BREAKOUT_TURNS);
+            choice = best(behind, true);
+        }
+        if (choice == null) {
+            choice = best(ahead, false);
+        }
+        if (choice == null) {
+            choice = best(behind, false);
+        }
+        if (choice == null) {
+            return null;
+        }
+        if (choice.turn() != 0.0D) {
+            preferredSide = choice.side();
+        }
+        return choice.spot();
+    }
+
+    private List<Escape> candidates(Villager villager, T threat, double baseAngle, double[] turns) {
+        List<Escape> found = new ArrayList<>(turns.length * 2);
+        for (double turn : turns) {
+            for (int pass = 0; pass < (turn == 0.0D ? 1 : 2); pass++) {
+                int side = pass == 0 ? preferredSide : -preferredSide;
+                BlockPos spot = chooseEscape(villager, threat,
+                        awayFrom(villager, threat, baseAngle + turn * side));
+                if (spot == null) {
+                    continue;
+                }
+                double dx = spot.getX() + 0.5D - threat.getX();
+                double dz = spot.getZ() + 0.5D - threat.getZ();
+                double score = Math.min(Math.sqrt(dx * dx + dz * dz), safeDistance() + DISTANCE_SCORE_MARGIN)
+                        + preference(spot) - TURN_COST_PER_RADIAN * turn
+                        + (turn != 0.0D && side == preferredSide ? SAME_SIDE_BONUS : 0.0D);
+                found.add(new Escape(spot, score, side, turn, isClearRun(villager, spot)));
+            }
+        }
+        return found;
+    }
+
+    @Nullable
+    private static Escape best(List<Escape> candidates, boolean clearRunOnly) {
+        Escape best = null;
+        for (Escape candidate : candidates) {
+            if ((!clearRunOnly || candidate.clearRun()) && (best == null || candidate.score() > best.score())) {
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    /** Whether a straight line from the villager to {@code spot} passes only through open space. */
+    private static boolean isClearRun(Villager villager, BlockPos spot) {
+        Level level = villager.level();
+        Vec3 from = villager.position();
+        double dx = spot.getX() + 0.5D - from.x;
+        double dz = spot.getZ() + 0.5D - from.z;
+        int steps = Math.max(1, (int) Math.ceil(Math.sqrt(dx * dx + dz * dz)));
+        BlockPos.MutableBlockPos cell = new BlockPos.MutableBlockPos();
+        for (int step = 1; step < steps; step++) {
+            double t = step / (double) steps;
+            int x = Mth.floor(from.x + dx * t);
+            int y = Mth.floor(from.y + (spot.getY() - from.y) * t);
+            int z = Mth.floor(from.z + dz * t);
+            if (!level.getBlockState(cell.set(x, y, z)).getCollisionShape(level, cell).isEmpty()
+                    || !level.getBlockState(cell.set(x, y + 1, z)).getCollisionShape(level, cell).isEmpty()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** The horizontal unit vector away from the threat, rotated by {@code angle}. */

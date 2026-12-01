@@ -9,6 +9,11 @@ import java.util.List;
 
 public class Config {
     private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
+
+    /** Vanilla's panic multiplier, and the default for villagers running from a threat. */
+    private static final double DEFAULT_RUN_SPEED_MULTIPLIER = 0.75D;
+    /** Above the 0.6 that every villager walk in the mod uses, so running is always the faster. */
+    private static final double MIN_RUN_SPEED_MULTIPLIER = 0.65D;
     private static final int TICKS_PER_SECOND = 20;
 
 
@@ -91,6 +96,17 @@ public class Config {
                      "Default: 1.15 (15% faster).")
             .translation("emeraldcapitalism.configuration.ai.villagerAI.movementSpeedMultiplier")
             .defineInRange("ai.villagerAI.movementSpeedMultiplier", 1.15D, 0.1D, 10.0D);
+
+    private static final ModConfigSpec.DoubleValue VILLAGER_RUN_SPEED_MULTIPLIER = BUILDER
+            .comment("Speed multiplier for villagers running from a threat: plague, hostile players,",
+                     "boats, and ranged hostiles. It is applied on top of the global movement-speed",
+                     "multiplier above, as walking is.",
+                     "0.75 is the multiplier vanilla uses when villagers panic. Villagers walk at 0.5 to 0.6,",
+                     "so the lowest value allowed, 0.65, keeps running faster than any walk.",
+                     "Default: 0.75.")
+            .translation("emeraldcapitalism.configuration.ai.villagerAI.runSpeedMultiplier")
+            .defineInRange("ai.villagerAI.runSpeedMultiplier", DEFAULT_RUN_SPEED_MULTIPLIER,
+                    MIN_RUN_SPEED_MULTIPLIER, 3.0D);
 
 
     // AI: Golem Settings
@@ -540,6 +556,7 @@ public class Config {
     public static boolean zombiesCanBreakDoorsOnAnyDifficulty = true;
     public static int zombieDoorBreakingChancePercent = 50;
     public static double villagerMovementSpeedMultiplier = 1.15D;
+    public static double villagerRunSpeedMultiplier = DEFAULT_RUN_SPEED_MULTIPLIER;
     public static int villageCommandPermissionLevel;
     public static int maxVillageNameLength;
     public static int governorCandidateOpinionThreshold = 99;
@@ -590,6 +607,7 @@ public class Config {
         zombiesCanBreakDoorsOnAnyDifficulty = ZOMBIES_CAN_BREAK_DOORS_ON_ANY_DIFFICULTY.get();
         zombieDoorBreakingChancePercent = ZOMBIE_DOOR_BREAKING_CHANCE_PERCENT.get();
         villagerMovementSpeedMultiplier = VILLAGER_MOVEMENT_SPEED_MULTIPLIER.get();
+        villagerRunSpeedMultiplier = VILLAGER_RUN_SPEED_MULTIPLIER.get();
         villageCommandPermissionLevel = VILLAGE_COMMAND_PERMISSION_LEVEL.get();
         maxVillageNameLength = MAX_VILLAGE_NAME_LENGTH.get();
         governorCandidateOpinionThreshold = GOVERNOR_CANDIDATE_OPINION_THRESHOLD.get();

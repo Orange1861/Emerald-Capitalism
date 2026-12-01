@@ -7,6 +7,12 @@ Step 8 of the foundation-first order in
 
 The step 7 developer check (M7.1) was still open when this step was built.
 
+**Complete (developer decision, 2026-12-01).** The developer ran the scenes in game, reported six
+passes, and marked the step done. The in-game run also raised two follow-ups that this ledger does
+not close: villagers flee faster than vanilla's panic, and a fleeing villager can run into a corner.
+Both belong to the flight behaviors changed here; the section "After the in-game check" records
+the changes made for them.
+
 ## What changed
 
 - The three behaviors publish `WALK_TARGET` through `BrainMovementIntent`; vanilla
@@ -57,7 +63,7 @@ Test names are in `BeggingJourneyGameTests`, `FearIntentGameTests`, and
 | F8.10 | Interruptions release the session without cost. | `interruptedBeggingReleasesItsSessionWithoutCooldown` (component): rest, panic, trade, sleep, fed, donor hungry, donor empty, donor removed, boat | Same test. | PASS (automated) |
 | F8.11 | Profession loss and removal end a session or flight. | `professionLossAndRemovalEndTheBeggingSession`, `professionLossDropsTheFlightTargetAndTheFlightResumes` (natural) | No cooldown charged and no target left. | PASS (automated). Removal stands in for unload, which ends the entity the same way. |
 | F8.12 | Scenes are in the standing check. | `fearSceneFleesEveryThreatAndSettles`, `beggingSceneSharesFoodOnce`, `beggingSceneNeverPaysAcrossTheFence` | Each checkpoint fails after its limit; the unreachable scene records any payment. | PASS (automated) |
-| M8.1 | The developer runs the scenes in game. | None; only the developer can pass this. | Not applicable. | BLOCKED (developer) |
+| M8.1 | The developer runs the scenes in game. | None; only the developer can pass this. | Not applicable. | PASS (developer, 2026-12-01: six passes) |
 
 Sleep and trade interrupt begging (F8.10). The flights run in every activity by design, so sleep
 does not end them. Not covered by a new test: a villager boxed in on every side.
@@ -96,6 +102,26 @@ Agent run, 2026-11-30, on `40519cf7` plus this uncommitted step.
 - `fearSceneFleesEveryThreatAndSettles` failed intermittently at its boat checkpoint while it was
   being written. A boat spawned 1.5 blocks away could take the villager aboard; it now appears 3
   blocks away.
+
+## After the in-game check (2026-12-01)
+
+- **Run speed.** The flights ran at 1.3 and 1.35, against 0.75 for vanilla's panic and 0.5 to 0.6
+  for every walk in the mod. `ai.villagerAI.runSpeedMultiplier` (default 0.75, lowest 0.65) now sets
+  the speed of the plague, hostile-player, boat, and ranged-cover flights. The lowest value stays
+  above the fastest walk. The global movement-speed multiplier applies on top, as it does to walking.
+  Vanilla's own panic mover keeps 0.75.
+- **Cornered villagers.** A flight aimed at one spot straight away from the threat. In a corner that
+  spot lay behind a wall, and with no safe spot found the villager stood still. A flight now scores
+  a fan of directions, ignores a spot with no open straight run to it, and runs back past the threat
+  to open ground when nothing ahead is open. It keeps to the side it chose, so it does not switch
+  sides every repick. An open straight run is a block check only, not a path, so a route that needs a
+  turn is not recognised; with no open run anywhere, the best block-state spot is used as before.
+- **Village preference.** The hostile-player flight no longer clamps its aim onto the village's
+  bounding box. A spot inside the village scores 3 higher, which is about 3 blocks of distance.
+- **Tests.** `everyFlightRunsAtTheConfiguredSpeedAboveWalking`, `corneredFlightPicksOpenGroundBeyondTheThreat`,
+  `corneredVillagerNaturallyRunsPastTheThreatToOpenGround`, and a `corner` action in `villager_fear`
+  that the standing check runs. Not tested: the village preference, the ranged-cover speed, and a
+  villager cornered by a hostile player.
 
 ## Developer run sheet for M8.1
 

@@ -459,8 +459,8 @@ round of developer-check fixes for every Medium step and more for every Large on
 
 **Step 8 status (2026-11-30).** Plague avoidance, hostile-player flee, and begging run on the Brain
 movement intent without `MovementRequestManager`, and begging has its two fixes and its IDLE, MEET,
-and WORK placements. The developer's in-game check is outstanding; see the
-[step 8 ledger](../qa/navigation/step-8-fear-and-begging.md).
+and WORK placements. The developer's in-game check passed and marked the step complete on
+2026-12-01; see the [step 8 ledger](../qa/navigation/step-8-fear-and-begging.md).
 
 Notes on individual steps:
 

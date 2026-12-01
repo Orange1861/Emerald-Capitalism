@@ -19,15 +19,20 @@ public final class FleeHostileVillagePlayerBehavior extends ThreatEscapeBehavior
     private static final double DETECTION_RANGE = 16.0D;
     private static final double MIN_SAFE_DISTANCE = 8.0D;
     private static final double ESCAPE_DISTANCE = 8.0D;
-    private static final float SPEED_MODIFIER = 1.35F;
     private static final int ESCAPE_SEARCH_RADIUS = 4;
+    /** Worth about as much as running this much farther from the player. */
+    private static final double INSIDE_VILLAGE_PREFERENCE = 3.0D;
 
     @Nullable
     private VillageRecord village;
 
     public FleeHostileVillagePlayerBehavior() {
-        super("emeraldcapitalism:hostile_player_flee", BrainMovementIntent.HOSTILE_PLAYER_FLEE,
-                SPEED_MODIFIER);
+        super("emeraldcapitalism:hostile_player_flee", BrainMovementIntent.HOSTILE_PLAYER_FLEE);
+    }
+
+    @Override
+    double safeDistance() {
+        return MIN_SAFE_DISTANCE;
     }
 
     @Override
@@ -71,16 +76,15 @@ public final class FleeHostileVillagePlayerBehavior extends ThreatEscapeBehavior
         if (village == null) {
             return null;
         }
-        Vec3 preferred = villager.position().add(away.scale(ESCAPE_DISTANCE));
-        AABB bounds = village.getBoundingBox();
-        BlockPos inside = VillagerNavigationTargets.findStandingTarget(villager,
-                clampToVillage(bounds, preferred), ESCAPE_SEARCH_RADIUS,
-                candidate -> isInsideVillage(bounds, candidate) && isSafeFrom(candidate, threat));
-        if (inside != null) {
-            return inside;
-        }
-        return VillagerNavigationTargets.findStandingTarget(villager, BlockPos.containing(preferred),
-                ESCAPE_SEARCH_RADIUS, candidate -> isSafeFrom(candidate, threat));
+        BlockPos desired = BlockPos.containing(villager.position().add(away.scale(ESCAPE_DISTANCE)));
+        return VillagerNavigationTargets.findStandingTarget(villager, desired, ESCAPE_SEARCH_RADIUS,
+                candidate -> isSafeFrom(candidate, threat));
+    }
+
+    /** A flight prefers to stay inside its village, where the player is more likely to be dealt with. */
+    @Override
+    double preference(BlockPos spot) {
+        return village != null && isInsideVillage(village.getBoundingBox(), spot) ? INSIDE_VILLAGE_PREFERENCE : 0.0D;
     }
 
     @Override
@@ -98,20 +102,4 @@ public final class FleeHostileVillagePlayerBehavior extends ThreatEscapeBehavior
         return bounds.contains(target.getX() + 0.5D, target.getY() + 0.5D, target.getZ() + 0.5D);
     }
 
-    private static BlockPos clampToVillage(AABB bounds, Vec3 target) {
-        double minX = bounds.minX + 0.5D;
-        double maxX = Math.max(minX, bounds.maxX - 0.5D);
-        double minY = bounds.minY + 0.5D;
-        double maxY = Math.max(minY, bounds.maxY - 0.5D);
-        double minZ = bounds.minZ + 0.5D;
-        double maxZ = Math.max(minZ, bounds.maxZ - 0.5D);
-        return BlockPos.containing(
-                clamp(target.x, minX, maxX),
-                clamp(target.y, minY, maxY),
-                clamp(target.z, minZ, maxZ));
-    }
-
-    private static double clamp(double value, double min, double max) {
-        return Math.max(min, Math.min(max, value));
-    }
 }

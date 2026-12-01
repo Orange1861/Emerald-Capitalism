@@ -96,7 +96,7 @@ public final class CoverFromRangedHostilesGameTests {
                 "the panic package no longer has vanilla's entries in vanilla's order");
 
         List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> again =
-                VillagerGoalPackageIntegration.addPanicBehaviors(0.5F, panic);
+                VillagerGoalPackageIntegration.addPanicBehaviors(panic);
         helper.assertValueEqual(again.stream().filter(entry -> entry.getSecond() instanceof CoverSeekingFlee).count(),
                 2L, "wrapping twice wrapped a wrapper");
         helper.assertValueEqual(again.size(), panic.size(), "wrapping twice changed the package size");

@@ -31,6 +31,7 @@ import net.neoforged.neoforge.common.util.FakePlayerFactory;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -46,6 +47,8 @@ public final class FearIntentGameTests {
     private static final String PLAGUE = "emeraldcapitalism:zombie_plague_avoidance";
     private static final String HOSTILE = "emeraldcapitalism:hostile_player_flee";
     private static final String BOAT = "emeraldcapitalism:boat_avoidance";
+    /** The fastest multiplier any ordinary walk in the mod uses. */
+    private static final float WALKING_SPEED = 0.6F;
 
     private FearIntentGameTests() {
     }
@@ -266,6 +269,76 @@ public final class FearIntentGameTests {
             helper.assertFalse(PLAGUE.equals(walkOwner(villager)), "the old Brain's flight target survived");
         });
         helper.succeedWhen(() -> helper.assertTrue(resumed[0], "waiting; rebuilt " + rebuilt[0]));
+    }
+
+    /** Component: every flight runs at the configured run speed, which stays above any walk. */
+    @GameTest(template = "empty_20x3x20", batch = "ecap_fear_speed")
+    public static void everyFlightRunsAtTheConfiguredSpeedAboveWalking(GameTestHelper helper) {
+        pen(helper);
+        VillageRecord village = village(helper);
+        Villager villager = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 10, 1, 10);
+        infected(helper, 12, 10);
+        Boat boat = spawnBoat(helper, 10, 12);
+        ServerPlayer player = player(helper, 10, 7);
+        village.adjustOpinionModifier(player.getUUID(), -1_000_000);
+        boolean previousBoat = Config.enableBoatAvoidance;
+        double previousRun = Config.villagerRunSpeedMultiplier;
+        Config.enableBoatAvoidance = true;
+        try {
+            long now = helper.getLevel().getGameTime();
+            for (double configured : new double[]{0.75D, 1.0D}) {
+                Config.villagerRunSpeedMultiplier = configured;
+                for (Behavior<Villager> flight : List.<Behavior<Villager>>of(new AvoidBoatBehavior(),
+                        new AvoidZombiePlagueBehavior(), new FleeHostileVillagePlayerBehavior())) {
+                    String name = flight.getClass().getSimpleName() + " at " + configured;
+                    helper.assertTrue(flight.tryStart(helper.getLevel(), villager, now), name + " did not start");
+                    float speed = walkTarget(villager).getSpeedModifier();
+                    helper.assertTrue(speed == (float) configured, name + " ran at " + speed);
+                    helper.assertTrue(speed > WALKING_SPEED, name + " did not outrun walking");
+                    flight.doStop(helper.getLevel(), villager, now);
+                }
+            }
+        } finally {
+            Config.enableBoatAvoidance = previousBoat;
+            Config.villagerRunSpeedMultiplier = previousRun;
+            boat.discard();
+            helper.getLevel().removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
+            VillageRegistryData.get(helper.getLevel()).removeScenarioVillage(village.getVillageId());
+        }
+        helper.succeed();
+    }
+
+    /** Component: in a corner the first pick runs along a wall past the threat, not into the corner. */
+    @GameTest(template = "empty_20x3x20", batch = "ecap_fear_corner_pick")
+    public static void corneredFlightPicksOpenGroundBeyondTheThreat(GameTestHelper helper) {
+        pen(helper);
+        Villager villager = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 1, 1, 1);
+        Villager infected = infected(helper, 3, 3);
+        Behavior<Villager> flight = new AvoidZombiePlagueBehavior();
+        helper.assertTrue(flight.tryStart(helper.getLevel(), villager, helper.getLevel().getGameTime()),
+                "a cornered villager did not start fleeing");
+        BlockPos target = walkTarget(villager).getTarget().currentBlockPosition();
+        double dx = target.getX() + 0.5D - infected.getX();
+        double dz = target.getZ() + 0.5D - infected.getZ();
+        helper.assertTrue(Math.sqrt(dx * dx + dz * dz) >= 6.0D, "the pick is within reach of the threat: " + target);
+        helper.assertTrue(target.distSqr(villager.blockPosition()) >= 16.0D,
+                "the pick stayed in the corner: " + target);
+        helper.succeed();
+    }
+
+    /** Natural AI: cornered with the threat across from it, the villager runs past it to open ground. */
+    @GameTest(template = "empty_20x3x20", batch = "ecap_fear_corner", timeoutTicks = 600)
+    public static void corneredVillagerNaturallyRunsPastTheThreatToOpenGround(GameTestHelper helper) {
+        pen(helper);
+        Villager villager = helper.spawn(EntityType.VILLAGER, 1, 1, 1);
+        Villager infected = infected(helper, 3, 3);
+        boolean[] fled = {false};
+        helper.onEachTick(() -> fled[0] |= PLAGUE.equals(walkOwner(villager)));
+        helper.succeedWhen(() -> {
+            helper.assertTrue(fled[0], "the cornered villager never fled");
+            helper.assertTrue(villager.distanceTo(infected) >= 6.0F,
+                    "still within reach of the threat, at " + villager.position());
+        });
     }
 
     private static Villager infected(GameTestHelper helper, int x, int z) {

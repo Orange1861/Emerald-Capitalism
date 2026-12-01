@@ -51,6 +51,8 @@
   "emeraldcapitalism.configuration.ai.villagerAI.enableLadderTraversal.tooltip": "If true, villagers can pathfind through and climb ladders and other climbable blocks.",
   "emeraldcapitalism.configuration.ai.villagerAI.movementSpeedMultiplier": "Movement Speed Multiplier",
   "emeraldcapitalism.configuration.ai.villagerAI.movementSpeedMultiplier.tooltip": "Global villager movement-speed multiplier. 1.0 is vanilla speed.",
+  "emeraldcapitalism.configuration.ai.villagerAI.runSpeedMultiplier": "Run Speed Multiplier",
+  "emeraldcapitalism.configuration.ai.villagerAI.runSpeedMultiplier.tooltip": "Speed multiplier for villagers running from a threat. 0.75 is vanilla panic; walking uses 0.5 to 0.6.",
 
   "emeraldcapitalism.configuration.ai.golemAI": "Golem AI",
   "emeraldcapitalism.configuration.ai.golemAI.tooltip": "Settings for golem AI behaviors.",
