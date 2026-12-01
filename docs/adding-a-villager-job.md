@@ -1,14 +1,15 @@
 # How to add a villager job
 
 Use this for any new mod work a villager does, and for each job moved off the old goal system.
-It records what steps 3 to 6 and 8 of the
+It records what steps 3 to 6, 8, and 9 of the
 [navigation plan](plans/navigation-refactor-implementation.md) needed. Update it after every later
 step (package B1).
 
-Worked examples: `BankerWorkSideBehavior` (small: walk to one spot and hold it) and
-`LumberjackWorkBehavior` (large: claims, stages, furnaces, interruptions). For behavior that is
-not a job, see `BegForFoodBehavior` (social, several activities) and `ThreatEscapeBehavior` with
-its two subclasses (safety).
+Worked examples: `BankerWorkSideBehavior` (small: walk to one spot and hold it),
+`LumberjackWorkBehavior` (large: claims, stages, furnaces, interruptions), and
+`FarmerWorkBehavior` (village work items, several kinds, no range limit). For behavior that is not
+a job, see `BegForFoodBehavior` (social, several activities) and `ThreatEscapeBehavior` with its
+two subclasses (safety).
 
 ## 1. One Brain behavior
 
@@ -32,6 +33,13 @@ its two subclasses (safety).
   activity and checks only that one. State they share (such as an attachment) must stop a second
   instance from starting before the first has stopped.
 - Safety behavior goes in CORE and runs in every activity.
+- A job that adds to vanilla's own work, rather than replacing it, keeps the job-site gate and
+  walker. The farmer does: `FarmerWorkBehavior` runs at priority 1, ahead of both, and yields
+  (start and continue conditions) while vanilla is working at the job site. Check that yield with
+  `LAST_WORKED_AT_POI` and a walk target at the job site; do not bypass it.
+- An instant job with no route (the farmer's bread) is a `Behavior` with no required memory and a
+  duration of one tick. It does its work in `start`, answers `false` from `canStillUse`, and checks
+  at a fixed interval so it does not scan every tick.
 
 ## 3. Move by publishing intent
 
@@ -70,6 +78,26 @@ For a job with more than one step, run each journey as one task of `TaskLifecycl
   `VillagerSessionCleanup` or `VillageRecord`.
 - Never take from or write over a block that holds someone else's items.
 
+## 5a. Village work items
+
+Work that is not tied to one villager (queued crops, repairs, pumpkins) belongs to the village:
+
+- Describe each item as a `WorkItem` (kind and exact target) in a `WorkItemInventory`. Add and
+  remove it on the village record's owner (`VillageFarmWork` for farmers). A second sighting of the
+  same target changes nothing.
+- Work found from the world is transient. Rediscover it with a bounded sweep (one loaded chunk per
+  village per pass, rejected by the chunk's palettes first) and with the event that created it.
+  Revalidate each item against the live world before acting.
+- Offer work by the distance from the villager's job site or the work cell, not from where the
+  villager stands. A fixed range from the current position hides work from everyone.
+- Dispatch hands a work cell to one villager as a lease. The villager then takes items of the cell
+  one task at a time, each under a `ClaimLedger` claim with the owner and generation; a stale claim
+  releases nothing. A failed item is held back for a while, a full inventory is not.
+- A bank employee never gets village work: the dispatcher and the behavior both refuse it, and
+  acquiring employment releases the lease and claims.
+- The growth events NeoForge posts carry the live block. A stem that grew fruit is already an
+  attached stem when the event arrives, and it faces the block that holds the fruit.
+
 ## 6. Inventory and shared work
 
 - Check room before starting. The last three slots are food only.
@@ -103,7 +131,15 @@ For a job with more than one step, run each journey as one task of `TaskLifecycl
 - A component test that drives one behavior over several server ticks calls
   `removeAllBehaviors` after `refreshBrain`, or the villager runs the same behavior by itself.
 - A natural test that depends on an activity activates it at spawn. Otherwise the villager starts
-  in IDLE and switches a few ticks later.
+  in IDLE and switches a few ticks later. The vanilla schedule is IDLE until 2000 and WORK from 2000
+  to 9000: set the day time to 2500, give the villager a `JOB_SITE`, and call
+  `setActiveActivityIfPossible(Activity.WORK)`.
+- `setVillagerData` does not rebuild the Brain. Call `refreshBrain` after setting the profession,
+  or the villager keeps the package of its old profession.
+- `Behavior.tryStart` ignores the game time it is given when it decides to start; the behavior
+  reads the level's own time. A test that needs a hold to pass waits real ticks.
+- A farm-sized natural test needs the field inside force-loaded chunks and walls round the area, or
+  free will walks the villager off it. Release the chunks at the end.
 - Add the tests to `gradle/regression-coverage.json` and the behavior to
   `gradle/navigation-architecture.json`.
 - Delete the old goal and its registration in the same step.
