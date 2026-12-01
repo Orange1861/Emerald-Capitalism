@@ -175,6 +175,7 @@
         "fearintentgametests.everyflightrunsattheconfiguredspeedabovewalking",
         "fearintentgametests.corneredflightpicksopengroundbeyondthethreat",
         "fearintentgametests.corneredvillagernaturallyrunspastthethreattoopenground",
+        "lumberjackgametests.alumberjackwhocannotreachitssawmillgivesupthereturnandcutstrees",
         "vanillafarmergametests.normalfarmerharvestsandreplantsmaturewheat",
         "villagernavigationregressiongametests.normalvillageraiascendsladderandcompletesupperwork",
         "villagernavigationregressiongametests.normalvillageraidescendsladderandcompleteslowerwork",

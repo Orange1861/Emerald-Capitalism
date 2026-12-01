@@ -143,3 +143,13 @@ first two 1.21.1 runs each failed one further intermittent test (the mixed-villa
 `panicStopsTheBankerWalkingToWorkAndWorkResumes`); neither failed twice. New cases: a neighbouring
 tree in the chunk is cut before the walk home, and a daily visit needs a batch to sell. These changes
 have not been checked in game.
+
+## After the in-game check (2026-12-01): lumberjack stalled at a building corner
+
+A lumberjack whose sawmill had no complete route to any standing spot walked a partial route to
+the nearest wall corner and, after twenty failed journeys, kept retrying the walk home forever
+(`returningToJobSite` was never cleared), so it never searched for trees. After twenty failures it
+now gives up the return, leaves the sawmill alone for 1,200 ticks, and searches for trees at once.
+Test: `aLumberjackWhoCannotReachItsSawmillGivesUpTheReturnAndCutsTrees` (a sawmill walled in by
+stone; it failed before the change). Work reach is distance only; no job requires line of sight to
+its job site.
