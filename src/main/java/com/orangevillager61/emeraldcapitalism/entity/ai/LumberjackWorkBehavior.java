@@ -122,6 +122,8 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
     private static final int HIT_SOUND_INTERVAL_TICKS = 4;
     private static final int NAVIGATION_RETRY_INTERVAL_TICKS = 10;
     private static final int JOB_SITE_SEARCH_RETRY_INTERVAL_TICKS = 100;
+    /** How long a sawmill that could not be reached is left alone before the walk home is tried again. */
+    private static final int JOB_SITE_UNREACHABLE_RETRY_TICKS = 1_200;
     private static final int BANK_LOOKUP_INTERVAL_TICKS = 20;
     private static final int MAX_NAVIGATION_FAILURES = 20;
     private static final int MAX_UPPER_TRUNK_APPROACHES = 4;
@@ -1038,6 +1040,12 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
                 return;
             }
             if (returningToJobSite) {
+                // An unreachable sawmill must not hold the lumberjack at its walls: the partial
+                // route ends at the nearest corner, and retrying would end there again forever.
+                returningToJobSite = false;
+                jobSiteTarget = null;
+                nextJobSiteReturnAttemptTick = gameTime + JOB_SITE_UNREACHABLE_RETRY_TICKS;
+                nextSearchTick = gameTime;
                 return;
             }
             if (!selectNextTreeAfterNavigationFailure(level, villager)) {
