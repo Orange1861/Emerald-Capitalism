@@ -1,6 +1,8 @@
 package com.orangevillager61.emeraldcapitalism.test;
 
-import com.orangevillager61.emeraldcapitalism.entity.ai.HarvestQueuedCropGoal;
+import com.orangevillager61.emeraldcapitalism.behavior.BrainMovementIntent;
+import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerWorkBehavior;
+import com.orangevillager61.emeraldcapitalism.navigation.WorkItem;
 import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerNavigationTargets;
 import com.orangevillager61.emeraldcapitalism.event.VillageRegistryEvents;
 import com.orangevillager61.emeraldcapitalism.util.PerformanceTimingCounters;
@@ -20,6 +22,8 @@ import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
+import net.minecraft.world.entity.schedule.Activity;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -38,6 +42,8 @@ import java.util.UUID;
 @GameTestHolder("emeraldcapitalism")
 @PrefixGameTestTemplate(false)
 public final class FarmerWorkPhase8GameTests {
+
+    private static final long WORK_DAY_TIME = 2_500L;
 
     private FarmerWorkPhase8GameTests() {
     }
@@ -143,14 +149,16 @@ public final class FarmerWorkPhase8GameTests {
         helper.assertTrue(village.getMatureCropWorkQueue().contains(crop),
                 "newly grown crop did not reach the farmer queue");
 
-        Villager farmer = helper.spawn(EntityType.VILLAGER, 2, 1, 2);
-        farmer.refreshBrain(level);
+        level.setDayTime(WORK_DAY_TIME);
+        BlockPos composter = helper.absolutePos(new BlockPos(2, 1, 2));
+        helper.setBlock(new BlockPos(2, 1, 2), Blocks.COMPOSTER.defaultBlockState());
+        Villager farmer = helper.spawn(EntityType.VILLAGER, 3, 1, 2);
         farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
+        farmer.refreshBrain(level);
         farmer.setVillagerXp(1);
         farmer.setOnGround(true);
-        farmer.getBrain().eraseMemory(MemoryModuleType.JOB_SITE);
-        farmer.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
-        farmer.getBrain().eraseMemory(MemoryModuleType.PATH);
+        farmer.getBrain().setMemory(MemoryModuleType.JOB_SITE, GlobalPos.of(level.dimension(), composter));
+        farmer.getBrain().setActiveActivityIfPossible(Activity.WORK);
         village.addMember(new VillagerPOIRecord(
                 farmer.getUUID(), farmer.getName().getString(), "FARMER",
                 null, null, null, farmer.getHealth(), VillagerPOIRecord.Status.ACTIVE,
@@ -455,6 +463,7 @@ public final class FarmerWorkPhase8GameTests {
     public static void queuedCropHarvestWithoutSeedsDoesNotReplant(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         installFloor(helper);
+        level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING).set(true, level.getServer());
         BlockPos crop = helper.absolutePos(new BlockPos(3, 2, 2));
         placeMatureWheat(helper, crop);
         VillageRecord village = createTrackedVillage(level,
@@ -463,25 +472,25 @@ public final class FarmerWorkPhase8GameTests {
                 helper.absolutePos(new BlockPos(8, 3, 8)));
         village.addMatureCropWork(crop, level.getGameTime());
         Villager farmer = spawnRegisteredFarmer(helper, village, new BlockPos(2, 1, 2));
-        HarvestQueuedCropGoal goal = new HarvestQueuedCropGoal(farmer);
+        workableNow(level, helper, farmer);
+        FarmerWorkBehavior work = new FarmerWorkBehavior();
+        long now = level.getGameTime();
 
-        helper.assertTrue(goal.canUse(), "farmer could not select queued mature crop");
-        goal.start();
-        helper.assertTrue(goal.getTargetPos() != null,
-                "queued crop goal lost its target while starting navigation");
-        // Simulate the movement request completing before the goal's next tick.
-        // The arrival path must still be allowed to execute the harvest.
+        helper.assertTrue(work.tryStart(level, farmer, now), "farmer could not select queued mature crop");
+        helper.assertTrue(work.currentItem() != null
+                        && work.currentItem().equals(new WorkItem(WorkItem.Kind.MATURE_CROP, crop.asLong())),
+                "farmer work did not claim the queued crop");
+        // The walk completing before the next tick must still let the harvest run.
         farmer.setPos(crop.getX() + 0.5D, crop.getY() - 1.0D, crop.getZ() + 0.5D);
-        helper.assertTrue(goal.canContinueToUse(),
-                "queued crop goal stopped when the farmer reached its standing position");
-        goal.tick();
-        helper.assertTrue(level.getBlockState(crop).isAir(),
-                "queued crop was not harvested");
+        work.tickOrStop(level, farmer, now + 1);
+        helper.assertTrue(level.getBlockState(crop).isAir(), "queued crop was not harvested");
         helper.assertFalse(village.getMatureCropWorkQueue().contains(crop),
                 "successful queued harvest left a stale queue entry");
+        helper.assertTrue(village.getClaimedMatureCropPositions().isEmpty(),
+                "a finished harvest left its claim behind");
+        work.doStop(level, farmer, now + 2);
         helper.assertTrue(level.getBlockState(crop).isAir(),
                 "farmer without suitable seeds unexpectedly replanted the crop");
-        goal.stop();
         helper.succeed();
     }
 
@@ -490,7 +499,11 @@ public final class FarmerWorkPhase8GameTests {
     public static void queuedMatureCropUsesRealFarmerJourney(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         installFloor(helper);
-        BlockPos crop = helper.absolutePos(new BlockPos(10, 2, 2));
+        level.setDayTime(WORK_DAY_TIME);
+        level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING).set(true, level.getServer());
+        BlockPos composter = helper.absolutePos(new BlockPos(2, 1, 2));
+        helper.setBlock(new BlockPos(2, 1, 2), Blocks.COMPOSTER.defaultBlockState());
+        BlockPos crop = helper.absolutePos(new BlockPos(14, 2, 2));
         placeMatureWheat(helper, crop);
         VillageRecord village = createTrackedVillage(level,
                 helper.absolutePos(new BlockPos(2, 1, 2)),
@@ -498,15 +511,13 @@ public final class FarmerWorkPhase8GameTests {
                 helper.absolutePos(new BlockPos(19, 3, 19)));
         village.addMatureCropWork(crop, level.getGameTime());
 
-        Villager farmer = helper.spawn(EntityType.VILLAGER, 2, 1, 2);
-        farmer.refreshBrain(level);
+        Villager farmer = helper.spawn(EntityType.VILLAGER, 3, 1, 2);
         farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
+        farmer.refreshBrain(level);
         farmer.setVillagerXp(1);
         farmer.setOnGround(true);
-        farmer.goalSelector.removeAllGoals(ignored -> true);
-        farmer.getBrain().eraseMemory(MemoryModuleType.JOB_SITE);
-        farmer.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
-        farmer.getBrain().eraseMemory(MemoryModuleType.PATH);
+        farmer.getBrain().setMemory(MemoryModuleType.JOB_SITE, GlobalPos.of(level.dimension(), composter));
+        farmer.getBrain().setActiveActivityIfPossible(Activity.WORK);
         village.addMember(new VillagerPOIRecord(
                 farmer.getUUID(), farmer.getName().getString(), "FARMER",
                 null, null, null, farmer.getHealth(), VillagerPOIRecord.Status.ACTIVE,
@@ -515,14 +526,13 @@ public final class FarmerWorkPhase8GameTests {
                 "farmer was not registered with the village roster");
 
         BlockPos start = farmer.blockPosition();
-        HarvestQueuedCropGoal goal = new HarvestQueuedCropGoal(farmer);
-        helper.assertTrue(goal.canUse(), "farmer could not select the queued mature crop");
-        // Start the custom work goal directly so this regression isolates its
-        // real navigation/harvest journey from unrelated vanilla activity
-        // arbitration. MoveToTargetSink still executes the actual route.
-        goal.start();
+        boolean[] publishedByFarmerWork = {false};
+        helper.onEachTick(() -> publishedByFarmerWork[0] |= "emeraldcapitalism:farmer_work".equals(
+                BrainMovementIntent.ownerOf(farmer.getBrain()
+                        .getMemory(MemoryModuleType.WALK_TARGET).orElse(null))));
         helper.runAfterDelay(1,
-                () -> awaitQueuedCropJourney(helper, farmer, goal, start, crop, village, 450));
+                () -> awaitQueuedCropJourney(helper, farmer, start, crop, village,
+                        publishedByFarmerWork, 450));
     }
 
     @GameTest(template = "empty_20x3x20", batch = "ecap_queued_crop_harvest_autonomous",
@@ -550,20 +560,18 @@ public final class FarmerWorkPhase8GameTests {
                 "growth event did not enqueue the newly mature crop");
 
         Villager farmer = helper.spawn(EntityType.VILLAGER, 3, 1, 2);
-        helper.getLevel().setDayTime(1000L);
-        farmer.refreshBrain(helper.getLevel());
+        helper.getLevel().setDayTime(WORK_DAY_TIME);
         farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
+        farmer.refreshBrain(helper.getLevel());
         farmer.setVillagerXp(1);
         farmer.setOnGround(true);
         farmer.getBrain().setMemory(MemoryModuleType.JOB_SITE,
                 GlobalPos.of(helper.getLevel().dimension(), composter));
+        farmer.getBrain().setActiveActivityIfPossible(Activity.WORK);
         // Vanilla GoToJobSite can leave this target in memory after the farmer
         // has already arrived. It must not make custom village work starve.
         farmer.getBrain().setMemory(MemoryModuleType.WALK_TARGET,
                 new WalkTarget(new BlockPosTracker(composter), 0.5F, 1));
-        helper.assertTrue(farmer.goalSelector.getAvailableGoals().stream()
-                        .anyMatch(wrapper -> wrapper.getGoal() instanceof HarvestQueuedCropGoal),
-                "normal villager registration did not install the queued crop goal");
         village.addMember(new VillagerPOIRecord(
                 farmer.getUUID(), farmer.getName().getString(), "FARMER",
                 null, null, null, farmer.getHealth(), VillagerPOIRecord.Status.ACTIVE,
@@ -599,33 +607,43 @@ public final class FarmerWorkPhase8GameTests {
     }
 
     private static void awaitQueuedCropJourney(GameTestHelper helper, Villager farmer,
-                                                HarvestQueuedCropGoal goal, BlockPos start, BlockPos crop,
-                                                VillageRecord village, int remainingTicks) {
+                                                BlockPos start, BlockPos crop,
+                                                VillageRecord village, boolean[] publishedByFarmerWork,
+                                                int remainingTicks) {
         if (helper.getLevel().getBlockState(crop).isAir()
                 && !village.getMatureCropWorkQueue().contains(crop)) {
             helper.assertTrue(farmer.blockPosition().distSqr(start) > 9.0D,
                     "queued crop was harvested without a real farmer journey: "
                             + farmer.blockPosition() + " start=" + start);
-            goal.stop();
+            helper.assertTrue(publishedByFarmerWork[0],
+                    "the journey did not go through the farmer work intent");
             helper.succeed();
             return;
         }
         if (remainingTicks <= 0) {
             helper.fail("farmer did not reach queued mature crop: pos="
                     + farmer.blockPosition() + ", target=" + crop + ", block="
-                    + helper.getLevel().getBlockState(crop) + ", active="
-                    + com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestManager
-                    .activeHandle(farmer) + ", walkTarget="
-                    + farmer.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElse(null));
+                    + helper.getLevel().getBlockState(crop) + ", lease="
+                    + village.getWorkCellLeasedTo(farmer.getUUID()) + ", walkTarget="
+                    + farmer.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElse(null)
+                    + ", owner=" + BrainMovementIntent.ownerOf(
+                            farmer.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElse(null))
+                    + ", published=" + publishedByFarmerWork[0]
+                    + ", activities=" + farmer.getBrain().getActiveActivities()
+                    + ", navDone=" + farmer.getNavigation().isDone()
+                    + ", path=" + farmer.getBrain().getMemory(MemoryModuleType.PATH).isPresent());
             return;
         }
-        helper.assertTrue(goal.canContinueToUse(),
-                "queued crop goal stopped before reaching its target: pos="
-                        + farmer.blockPosition() + ", profession="
-                        + farmer.getVillagerData().getProfession());
-        goal.tick();
         helper.runAfterDelay(1, () -> awaitQueuedCropJourney(
-                helper, farmer, goal, start, crop, village, remainingTicks - 1));
+                helper, farmer, start, crop, village, publishedByFarmerWork, remainingTicks - 1));
+    }
+
+    /** A farmer whose Brain is in WORK and whose job site memory is set, ready for direct ticks. */
+    private static void workableNow(ServerLevel level, GameTestHelper helper, Villager farmer) {
+        farmer.getBrain().setMemory(MemoryModuleType.JOB_SITE,
+                GlobalPos.of(level.dimension(), farmer.blockPosition()));
+        farmer.getBrain().setActiveActivityIfPossible(Activity.WORK);
+        helper.assertTrue(farmer.getBrain().isActive(Activity.WORK), "the fixture farmer is not in WORK");
     }
 
     @GameTest(template = "empty_3x3x3")

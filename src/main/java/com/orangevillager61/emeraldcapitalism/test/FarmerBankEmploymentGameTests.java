@@ -1,6 +1,7 @@
 package com.orangevillager61.emeraldcapitalism.test;
 
 import com.orangevillager61.emeraldcapitalism.block.entity.BankBlockEntity;
+import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerWorkBehavior;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageWorkCell;
@@ -10,6 +11,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.level.block.Blocks;
@@ -128,6 +130,89 @@ public final class FarmerBankEmploymentGameTests {
                 "the farmer should receive queued work after leaving bank employment");
         helper.assertTrue(site.village().getWorkCellLeasedTo(farmer.getUUID()) != null,
                 "the farmer holds no lease after leaving bank employment");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty_20x3x20")
+    public static void acquiringBankEmploymentStopsRunningFarmerWorkAndGivesTheItemBack(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        Site site = site(helper);
+        site.village().setFarmlandRepairEnabled(true);
+        Villager farmer = farmer(helper, site.village(), new BlockPos(3, 1, 4));
+        FarmerWorkBehaviorGameTests.workableNow(helper, farmer);
+        FarmerWorkBehavior work = new FarmerWorkBehavior();
+        helper.assertTrue(work.tryStart(level, farmer, level.getGameTime()), "the farmer work did not start");
+        helper.assertTrue(site.village().getClaimedPositions().contains(site.work()),
+                "the running task holds no claim");
+
+        helper.assertTrue(site.bank().registerEmployeeFromJob(level, farmer, site.bankPos()),
+                "the farmer was not registered as the bank's employee");
+        work.tickOrStop(level, farmer, level.getGameTime() + 1);
+
+        helper.assertTrue(work.getStatus() == Behavior.Status.STOPPED,
+                "farmer work kept running for a bank employee");
+        helper.assertTrue(site.village().getClaimedPositions().isEmpty(), "the stopped task kept its claim");
+        helper.assertTrue(site.village().getWorkCellLeasedTo(farmer.getUUID()) == null,
+                "the stopped task kept its lease");
+        helper.assertTrue(site.village().getRepairQueue().contains(site.work()),
+                "the work was lost instead of given back");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty_20x3x20")
+    public static void aFarmerWhoLeavesBankEmploymentStartsFarmerWorkAgain(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        Site site = site(helper);
+        site.village().setFarmlandRepairEnabled(true);
+        Villager farmer = farmer(helper, site.village(), new BlockPos(3, 1, 4));
+        FarmerWorkBehaviorGameTests.workableNow(helper, farmer);
+        site.bank().registerEmployeeFromJob(level, farmer, site.bankPos());
+        helper.assertFalse(new FarmerWorkBehavior().tryStart(level, farmer, level.getGameTime()),
+                "a bank employee started farmer work");
+
+        helper.assertTrue(site.bank().removeEmployee(farmer.getUUID()), "the employee was not removed");
+        FarmerWorkBehaviorGameTests.workableNow(helper, farmer);
+        helper.assertTrue(new FarmerWorkBehavior().tryStart(level, farmer, level.getGameTime() + 1),
+                "a farmer who left bank employment did not start farmer work again");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty_20x3x20")
+    public static void aBankEmployeeFarmerIsNeverGivenAttachedPumpkinWork(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        Site site = site(helper);
+        // Only the pumpkin is left to do.
+        site.village().removeFromRepairQueue(site.work());
+        BlockPos pumpkinLocal = new BlockPos(6, 1, 8);
+        BlockPos pumpkin = helper.absolutePos(pumpkinLocal);
+        helper.setBlock(pumpkinLocal.south().below(), Blocks.FARMLAND.defaultBlockState());
+        helper.setBlock(pumpkinLocal, Blocks.PUMPKIN.defaultBlockState());
+        helper.setBlock(pumpkinLocal.south(), Blocks.ATTACHED_PUMPKIN_STEM.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING,
+                        net.minecraft.core.Direction.NORTH));
+        helper.assertTrue(site.village().farmWork().addAttachedPumpkinWork(pumpkin, level.getGameTime()),
+                "the pumpkin was not queued");
+        Villager employee = farmer(helper, site.village(), new BlockPos(3, 1, 4));
+        helper.assertTrue(site.bank().registerEmployeeFromJob(level, employee, site.bankPos()),
+                "the farmer was not registered as the bank's employee");
+        FarmerWorkBehaviorGameTests.workableNow(helper, employee);
+        level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING)
+                .set(true, level.getServer());
+
+        helper.assertValueEqual(site.village().dispatchFarmerWork(level, level.getGameTime()), 0,
+                "dispatch gave pumpkin work to a bank employee");
+        helper.assertFalse(new FarmerWorkBehavior().tryStart(level, employee, level.getGameTime()),
+                "a bank employee started pumpkin work");
+
+        Villager ordinary = farmer(helper, site.village(), new BlockPos(3, 1, 3));
+        FarmerWorkBehaviorGameTests.workableNow(helper, ordinary);
+        FarmerWorkBehavior work = new FarmerWorkBehavior();
+        helper.assertTrue(work.tryStart(level, ordinary, level.getGameTime() + 1),
+                "the ordinary farmer did not get the pumpkin work");
+        helper.assertTrue(work.currentItem() != null
+                        && work.currentItem().kind() == com.orangevillager61.emeraldcapitalism.navigation
+                        .WorkItem.Kind.ATTACHED_PUMPKIN,
+                "the ordinary farmer holds something other than the pumpkin");
         helper.succeed();
     }
 

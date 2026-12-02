@@ -7,7 +7,7 @@ import com.orangevillager61.emeraldcapitalism.block.entity.BankBlockEntity;
 import com.orangevillager61.emeraldcapitalism.block.entity.EmeraldChestBlockEntity;
 import com.orangevillager61.emeraldcapitalism.block.entity.EmeraldOreProcessorBlockEntity;
 import com.orangevillager61.emeraldcapitalism.entity.EmeraldGolem;
-import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerBreadConversionGoal;
+import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerBreadBehavior;
 import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerInventoryBankGoal;
 import com.orangevillager61.emeraldcapitalism.entity.ai.ActiveVillagerTasks;
 import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerTaskSource;
@@ -195,55 +195,43 @@ public final class BankGameplayGameTests {
 
     @GameTest(template = "empty_20x3x20")
     public static void farmerConvertsOwnWheatIntoBread(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
         Villager farmer = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 1, 1, 1);
         farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
         farmer.getInventory().setItem(0, new ItemStack(Items.WHEAT, 20));
 
-        FarmerBreadConversionGoal goal = new FarmerBreadConversionGoal(farmer);
-        helper.assertTrue(goal.canUse(), "farmer did not select local wheat-to-bread conversion");
-        goal.start();
-        goal.tick();
-        goal.stop();
+        FarmerBreadBehavior behavior = new FarmerBreadBehavior();
+        helper.assertTrue(behavior.tryStart(level, farmer, level.getGameTime()),
+                "farmer did not select local wheat-to-bread conversion");
+        behavior.tickOrStop(level, farmer, level.getGameTime() + 1);
 
         helper.assertValueEqual(countItem(farmer, Items.WHEAT), 2,
                 "farmer did not retain the incomplete wheat recipe remainder");
         helper.assertValueEqual(countItem(farmer, Items.BREAD), 6,
                 "farmer did not convert complete wheat recipes into bread locally");
+        helper.assertTrue(!behavior.tryStart(level, farmer, level.getGameTime() + 2),
+                "the conversion ran again straight away with no complete recipe left");
         helper.succeed();
     }
 
-    @GameTest(template = "empty_3x3x3", batch = "ecap_farmer_real_goal", timeoutTicks = 100)
-    public static void farmerConvertsOwnWheatThroughRealGoalSelector(GameTestHelper helper) {
+    @GameTest(template = "empty_3x3x3", batch = "ecap_farmer_real_goal", timeoutTicks = 200)
+    public static void farmerConvertsOwnWheatThroughTheRealBrain(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
-        level.setDayTime(1_000L);
+        level.setDayTime(2_500L);
         fillFloor(helper, 3, 3);
         Villager farmer = helper.spawn(EntityType.VILLAGER, 1, 1, 1);
         farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
         farmer.refreshBrain(level);
+        farmer.setVillagerXp(1);
+        farmer.getBrain().setMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.JOB_SITE,
+                net.minecraft.core.GlobalPos.of(level.dimension(), farmer.blockPosition()));
+        farmer.getBrain().setActiveActivityIfPossible(net.minecraft.world.entity.schedule.Activity.WORK);
         farmer.getInventory().setItem(0, new ItemStack(Items.WHEAT, 20));
-
-        var conversionEntry = farmer.goalSelector.getAvailableGoals().stream()
-                .filter(entry -> entry.getGoal() instanceof FarmerBreadConversionGoal)
-                .findFirst()
-                .orElse(null);
-        FarmerBreadConversionGoal conversionGoal = conversionEntry == null ? null
-                : (FarmerBreadConversionGoal) conversionEntry.getGoal();
-        helper.assertTrue(conversionGoal != null,
-                "spawned farmer did not receive the farmer-level bread conversion goal");
-        helper.assertTrue(conversionGoal != null && conversionGoal.canUse(),
-                "spawned farmer's bread conversion goal was not eligible with 20 wheat");
-        helper.runAfterDelay(10, () -> helper.assertTrue(
-                conversionEntry != null && conversionEntry.isRunning()
-                        || countItem(farmer, Items.BREAD) == 6,
-                "farmer goal was eligible but did not start; time=" + level.getGameTime()
-                        + ", alive=" + farmer.isAlive() + ", noAi=" + farmer.isNoAi()
-                        + ", sleeping=" + farmer.isSleeping() + ", pos=" + farmer.position()
-                        + ", running=" + (conversionEntry != null && conversionEntry.isRunning())));
         helper.succeedWhen(() -> {
             helper.assertValueEqual(countItem(farmer, Items.WHEAT), 2,
-                    "real farmer goal did not retain the incomplete wheat recipe remainder");
+                    "the real Brain did not retain the incomplete wheat recipe remainder");
             helper.assertValueEqual(countItem(farmer, Items.BREAD), 6,
-                    "real farmer goal did not convert wheat into bread");
+                    "the real Brain did not convert wheat into bread");
         });
     }
 
