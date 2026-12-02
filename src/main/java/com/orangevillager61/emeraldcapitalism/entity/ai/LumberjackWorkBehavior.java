@@ -47,6 +47,8 @@ import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.pathfinder.PathComputationType;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import javax.annotation.Nonnull;
@@ -122,6 +124,8 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
     private static final int HIT_SOUND_INTERVAL_TICKS = 4;
     private static final int NAVIGATION_RETRY_INTERVAL_TICKS = 10;
     private static final int JOB_SITE_SEARCH_RETRY_INTERVAL_TICKS = 100;
+    /** How long a sawmill that could not be reached is left alone before the walk home is tried again. */
+    private static final int JOB_SITE_UNREACHABLE_RETRY_TICKS = 1_200;
     private static final int BANK_LOOKUP_INTERVAL_TICKS = 20;
     private static final int MAX_NAVIGATION_FAILURES = 20;
     private static final int MAX_UPPER_TRUNK_APPROACHES = 4;
@@ -640,7 +644,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
         }
         BlockPos jobSite = getJobSite(level, villager);
         if (gameTime - inventoryFullSince < FULL_INVENTORY_BANK_GRACE_TICKS
-                || jobSite == null || isWithinWorkReach(villager, jobSite)) {
+                || jobSite == null || isAtJobSite(level, villager, jobSite)) {
             holdPositionWhileWorking(villager);
             return;
         }
@@ -760,6 +764,31 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
                 "LumberjackWorkBehavior." + caller, target, WORK_SPOT_HORIZONTAL, WORK_SPOT_BELOW, WORK_SPOT_ABOVE,
                 standing -> reachesFromAnywhereIn(villager, standing, target)
                         && isPathfindable(level, standing));
+    }
+
+    /** At the sawmill: within work reach and with a clear line of sight to it, not through a wall. */
+    private boolean isAtJobSite(ServerLevel level, Villager villager, BlockPos jobSite) {
+        return isWithinWorkReach(villager, jobSite)
+                && seesBlock(level, villager.getEyePosition(), jobSite, villager);
+    }
+
+    @Nullable
+    private static BlockPos findJobSiteSpot(ServerLevel level, Villager villager, BlockPos jobSite,
+                                            String caller) {
+        return VillagerNavigationTargets.findStandingSpotWithinReach(villager,
+                "LumberjackWorkBehavior." + caller, jobSite, WORK_SPOT_HORIZONTAL, WORK_SPOT_BELOW,
+                WORK_SPOT_ABOVE,
+                standing -> reachesFromAnywhereIn(villager, standing, jobSite)
+                        && isPathfindable(level, standing)
+                        && seesBlock(level, new Vec3(standing.getX() + 0.5D,
+                        standing.getY() + villager.getEyeHeight(), standing.getZ() + 0.5D), jobSite, villager));
+    }
+
+    /** True when nothing solid lies between {@code eye} and the centre of {@code target}. */
+    private static boolean seesBlock(ServerLevel level, Vec3 eye, BlockPos target, Villager villager) {
+        var hit = level.clip(new ClipContext(eye, Vec3.atCenterOf(target), ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, villager));
+        return hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(target);
     }
 
     // ------------------------------------------------------------------ eligibility
@@ -1038,6 +1067,12 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
                 return;
             }
             if (returningToJobSite) {
+                // An unreachable sawmill must not hold the lumberjack at its walls: the partial
+                // route ends at the nearest corner, and retrying would end there again forever.
+                returningToJobSite = false;
+                jobSiteTarget = null;
+                nextJobSiteReturnAttemptTick = gameTime + JOB_SITE_UNREACHABLE_RETRY_TICKS;
+                nextSearchTick = gameTime;
                 return;
             }
             if (!selectNextTreeAfterNavigationFailure(level, villager)) {
@@ -1090,14 +1125,14 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
     private boolean prepareJobSiteReturn(ServerLevel level, Villager villager) {
         long gameTime = level.getGameTime();
         BlockPos jobSite = getJobSite(level, villager);
-        if (jobSite == null || isWithinWorkReach(villager, jobSite)) {
+        if (jobSite == null || isAtJobSite(level, villager, jobSite)) {
             nextJobSiteReturnAttemptTick = gameTime;
             return false;
         }
         if (gameTime < nextJobSiteReturnAttemptTick) {
             return false;
         }
-        jobSiteTarget = findWorkSpot(level, villager, jobSite, "prepareJobSiteReturn");
+        jobSiteTarget = findJobSiteSpot(level, villager, jobSite, "prepareJobSiteReturn");
         nextJobSiteReturnAttemptTick = gameTime + JOB_SITE_SEARCH_RETRY_INTERVAL_TICKS;
         if (jobSiteTarget == null) {
             // A stale or obstructed job site must not stop the lumberjack scanning from here.
@@ -1111,7 +1146,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
 
     private void tickReturnToJobSite(ServerLevel level, Villager villager, long gameTime) {
         BlockPos jobSite = getJobSite(level, villager);
-        if (jobSite == null || isWithinWorkReach(villager, jobSite)) {
+        if (jobSite == null || isAtJobSite(level, villager, jobSite)) {
             holdPositionWhileWorking(villager);
             task.complete();
             jobSiteTarget = null;
@@ -1124,7 +1159,7 @@ public final class LumberjackWorkBehavior extends Behavior<Villager> implements 
 
     private void walkToJobSite(ServerLevel level, Villager villager, BlockPos jobSite, long gameTime) {
         if (jobSiteTarget == null) {
-            jobSiteTarget = findWorkSpot(level, villager, jobSite, "walkToJobSite");
+            jobSiteTarget = findJobSiteSpot(level, villager, jobSite, "walkToJobSite");
         }
         if (jobSiteTarget == null) {
             if (!waitingForInventorySpace) {
