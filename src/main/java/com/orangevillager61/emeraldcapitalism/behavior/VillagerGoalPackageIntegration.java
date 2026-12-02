@@ -2,6 +2,8 @@ package com.orangevillager61.emeraldcapitalism.behavior;
 
 import com.google.common.collect.ImmutableList;
 import com.mojang.datafixers.util.Pair;
+import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerBreadBehavior;
+import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerWorkBehavior;
 import com.orangevillager61.emeraldcapitalism.entity.ai.LumberjackWorkBehavior;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
 import net.minecraft.world.entity.LivingEntity;
@@ -95,6 +97,17 @@ public final class VillagerGoalPackageIntegration {
                 addWorkBehaviors(original);
         boolean banker = profession == ECAPVillagerProfessions.BANKER.get();
         boolean lumberjack = profession == ECAPVillagerProfessions.LUMBERJACK.get();
+        if (profession == VillagerProfession.FARMER) {
+            // Vanilla's farming (HarvestFarmland, UseBonemeal) stays in the job-site gate and the
+            // job-site walker stays, so the farmer keeps its local work; the village work behavior
+            // runs ahead of both and yields while the farmer is working at its job site.
+            List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> farmer = new ArrayList<>(common);
+            addIfMissing(farmer, FarmerWorkBehavior.class,
+                    FarmerWorkBehavior.PRIORITY, FarmerWorkBehavior::new);
+            addIfMissing(farmer, FarmerBreadBehavior.class,
+                    FarmerBreadBehavior.PRIORITY, FarmerBreadBehavior::new);
+            return ImmutableList.copyOf(farmer);
+        }
         if (!banker && !lumberjack) {
             return common;
         }

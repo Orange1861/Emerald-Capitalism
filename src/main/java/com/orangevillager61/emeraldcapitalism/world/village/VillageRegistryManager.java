@@ -41,6 +41,7 @@ public class VillageRegistryManager {
     private static final int GOVERNANCE_VERIFICATION_BUDGET = 128;
     /** Dispatch ready work cells often enough to react quickly without per-tick scans. */
     private static final int FARMER_WORK_DISPATCH_INTERVAL_TICKS = 5;
+    private static final int PUMPKIN_DISCOVERY_INTERVAL_TICKS = 40;
 
     private final ServerLevel level;
     private final InitialVillageScanChunkLoadPool initialScanChunkLoadPool;
@@ -132,6 +133,9 @@ public class VillageRegistryManager {
 
         if (tickCounter % FARMER_WORK_DISPATCH_INTERVAL_TICKS == 0) {
             dispatchFarmerWork();
+        }
+        if (tickCounter % PUMPKIN_DISCOVERY_INTERVAL_TICKS == 0) {
+            discoverAttachedPumpkins();
         }
 
         if (tickCounter % 20 == 0) {
@@ -814,6 +818,16 @@ public class VillageRegistryManager {
             return;
         }
         all.get((int) ((tickCounter / 20L) % all.size())).reconcileFurnacePool(level);
+    }
+
+    /** One loaded chunk per village per pass, so village-wide pumpkin discovery stays cheap. */
+    private void discoverAttachedPumpkins() {
+        long gameTime = level.getGameTime();
+        for (VillageRecord village : registryData.getVillages().values()) {
+            PerformanceTimingCounters.measure(PerformanceTimingCounters.Operation.PUMPKIN_SEARCH,
+                    () -> village.farmWork().discoverAttachedPumpkins(level, 1, gameTime));
+            village.farmWork().verifyAttachedPumpkinWork(level, 4);
+        }
     }
 
     private void dispatchFarmerWork() {

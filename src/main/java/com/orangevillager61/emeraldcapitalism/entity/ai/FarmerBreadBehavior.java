@@ -2,77 +2,74 @@ package com.orangevillager61.emeraldcapitalism.entity.ai;
 
 import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
-import java.util.EnumSet;
+import javax.annotation.Nonnull;
+import java.util.Map;
 
-/** Lets farmers craft complete three-wheat recipes from their own inventory. */
-public final class FarmerBreadConversionGoal extends Goal {
+/**
+ * Turns every complete three-wheat set in the farmer's own inventory into bread, in the farmer's
+ * WORK package. The conversion is instant and moves nothing: it needs no route, so it asks the
+ * Brain for no memory and never touches the walk target.
+ *
+ * <p>Caller: {@code VillagerGoalPackageIntegration#addWorkBehaviors}. Each completed pass runs
+ * the conversion once in {@code start} and ends at once; a check every {@link #CHECK_TICKS} ticks
+ * keeps the inventory scan off every tick.
+ */
+public final class FarmerBreadBehavior extends Behavior<Villager> {
 
-    public static final int GOAL_PRIORITY = 2;
+    /** Between the village work behavior (1) and vanilla's job-site walker (2) and gate (5). */
+    public static final int PRIORITY = 3;
+
     private static final int WHEAT_PER_BREAD = 3;
+    private static final int CHECK_TICKS = 20;
 
-    private final Villager farmer;
-    private boolean finished;
+    private long nextCheckTick;
 
-    public FarmerBreadConversionGoal(Villager farmer) {
-        this.farmer = farmer;
-        setFlags(EnumSet.noneOf(Flag.class));
+    public FarmerBreadBehavior() {
+        super(Map.of(), 1, 1);
     }
 
     @Override
-    public boolean canUse() {
-        return farmer.level() instanceof ServerLevel
-                && farmer.getVillagerData().getProfession() == VillagerProfession.FARMER
+    protected boolean checkExtraStartConditions(@Nonnull ServerLevel level, @Nonnull Villager farmer) {
+        long gameTime = level.getGameTime();
+        if (gameTime < nextCheckTick) {
+            return false;
+        }
+        nextCheckTick = gameTime + CHECK_TICKS;
+        return farmer.getVillagerData().getProfession() == VillagerProfession.FARMER
                 && !farmer.isBaby()
                 && !farmer.isSleeping()
                 && !farmer.isTrading()
                 && !VillagerBreedingSessions.shouldYieldCustomWork(farmer)
-                && wheatCount() >= WHEAT_PER_BREAD
-                && breadCapacity() > 0;
+                && wheatCount(farmer) >= WHEAT_PER_BREAD
+                && breadCapacity(farmer) > 0;
     }
 
     @Override
-    public boolean canContinueToUse() {
-        return !finished
-                && farmer.isAlive()
-                && farmer.getVillagerData().getProfession() == VillagerProfession.FARMER;
-    }
-
-    @Override
-    public void start() {
-        finished = false;
-    }
-
-    @Override
-    public void tick() {
-        int breadCount = Math.min(wheatCount() / WHEAT_PER_BREAD, breadCapacity());
+    protected void start(@Nonnull ServerLevel level, @Nonnull Villager farmer, long gameTime) {
+        int breadCount = Math.min(wheatCount(farmer) / WHEAT_PER_BREAD, breadCapacity(farmer));
         if (breadCount <= 0) {
-            finished = true;
             return;
         }
-
-        removeWheat(breadCount * WHEAT_PER_BREAD);
+        removeWheat(farmer, breadCount * WHEAT_PER_BREAD);
         ItemStack remainder = farmer.getInventory().addItem(new ItemStack(Items.BREAD, breadCount));
         if (!remainder.isEmpty()) {
-            // Capacity was preflighted, but restore the input if another inventory
-            // mutation raced this goal between the check and insertion.
-            farmer.getInventory().addItem(new ItemStack(Items.WHEAT,
-                    breadCount * WHEAT_PER_BREAD));
+            // Capacity was preflighted; restore the input if the insertion still came up short.
+            farmer.getInventory().addItem(new ItemStack(Items.WHEAT, WHEAT_PER_BREAD * remainder.getCount()));
         }
-        finished = true;
     }
 
     @Override
-    public void stop() {
-        finished = false;
+    protected boolean canStillUse(@Nonnull ServerLevel level, @Nonnull Villager farmer, long gameTime) {
+        return false;
     }
 
-    private int wheatCount() {
+    private static int wheatCount(Villager farmer) {
         int count = 0;
         for (int slot = 0; slot < farmer.getInventory().getContainerSize(); slot++) {
             ItemStack stack = farmer.getInventory().getItem(slot);
@@ -83,7 +80,7 @@ public final class FarmerBreadConversionGoal extends Goal {
         return count;
     }
 
-    private int breadCapacity() {
+    private static int breadCapacity(Villager farmer) {
         int capacity = 0;
         for (int slot = 0; slot < farmer.getInventory().getContainerSize(); slot++) {
             ItemStack stack = farmer.getInventory().getItem(slot);
@@ -96,7 +93,7 @@ public final class FarmerBreadConversionGoal extends Goal {
         return capacity;
     }
 
-    private void removeWheat(int amount) {
+    private static void removeWheat(Villager farmer, int amount) {
         int remaining = amount;
         for (int slot = 0; slot < farmer.getInventory().getContainerSize() && remaining > 0; slot++) {
             ItemStack stack = farmer.getInventory().getItem(slot);
