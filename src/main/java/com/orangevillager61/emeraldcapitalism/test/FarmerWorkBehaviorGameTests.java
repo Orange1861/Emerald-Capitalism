@@ -346,4 +346,19 @@ public final class FarmerWorkBehaviorGameTests {
         farmer.getBrain().setActiveActivityIfPossible(Activity.WORK);
         helper.assertTrue(farmer.getBrain().isActive(Activity.WORK), "the fixture farmer is not in WORK");
     }
+
+    /** One line of the state that decides whether a free-will farmer starts village work. */
+    static String snapshot(ServerLevel level, Villager farmer, VillageRecord village) {
+        var brain = farmer.getBrain();
+        return "pos=" + farmer.blockPosition()
+                + " inVillage=" + (VillageRegistryData.get(level).getVillageFor(farmer.blockPosition()) == village)
+                + " activities=" + brain.getActiveActivities()
+                + " walk=" + brain.getMemory(MemoryModuleType.WALK_TARGET)
+                        .map(t -> t.getTarget().currentBlockPosition() + "/" + BrainMovementIntent.ownerOf(t))
+                        .orElse("none")
+                + " dayTime=" + level.getDayTime()
+                + " pumpkins=" + village.farmWork().getPendingPumpkinCount()
+                + " claimedPumpkins=" + village.farmWork().getClaimedPumpkinPositions()
+                + " leased=" + (village.getWorkCellLeasedTo(farmer.getUUID()) != null);
+    }
 }

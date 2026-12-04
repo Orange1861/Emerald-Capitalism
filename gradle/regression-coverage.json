@@ -220,7 +220,8 @@
         "farmlandgametests.farmerworkbehaviorisabsentfromnonfarmerworkpackages",
         "farmlandgametests.farmercannotprocessrepairworkfromanothervillage",
         "farmlandgametests.nonfarmercannotprocessexistingfarmerrepairwork",
-        "farmlandgametests.farmeroutsidetrackedvillagecannotuserepairwork"
+        "farmlandgametests.farmeroutsidetrackedvillagecannotuserepairwork",
+        "farmerpumpkingametests.afailedpumpkinisrankedbehinduntriedworkforthatfarmeronly"
       ],
       "manualChecks": []
     },

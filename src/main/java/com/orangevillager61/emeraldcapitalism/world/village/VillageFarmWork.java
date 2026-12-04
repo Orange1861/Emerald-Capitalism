@@ -35,6 +35,8 @@ import java.util.*;
 public final class VillageFarmWork {
     private static final long FARMER_WORK_LEASE_TICKS = 200L;
     private static final long FARMER_WORK_RETRY_TICKS = 40L;
+    private static final long FAILED_ITEM_HOLD_TICKS = 100L;
+    private static final int MAX_TRACKED_HOLDS = 256;
 
     private final VillageRecord owner;
     /** Farmland positions that need repair (trampled or turned to dirt). */
@@ -58,6 +60,9 @@ public final class VillageFarmWork {
     /** The ledger claim behind each position claim, so only the exact claim is released. */
     private final Map<WorkItem, ClaimLedger.Claim> heldClaims = new HashMap<>();
     private int pumpkinSweepCursor;
+    /** Transient: items a farmer could not do, held back until the stored game time. */
+    private final Map<HeldItem, Long> heldUntil = new HashMap<>();
+    private final Map<HeldItem, Integer> holdFailures = new HashMap<>();
     private int pumpkinVerificationCursor;
 
     VillageFarmWork(VillageRecord owner) {
@@ -205,6 +210,8 @@ public final class VillageFarmWork {
     public boolean removeFarmerFromRoster(UUID farmerId) {
         Objects.requireNonNull(farmerId, "farmerId");
         boolean changed = farmerRoster.remove(farmerId);
+        heldUntil.keySet().removeIf(key -> key.farmerId().equals(farmerId));
+        holdFailures.keySet().removeIf(key -> key.farmerId().equals(farmerId));
         for (VillageWorkCell cell : workCells.values()) {
             changed |= releaseLeaseAndClaims(cell, farmerId);
         }
@@ -216,6 +223,8 @@ public final class VillageFarmWork {
     /** Clears transient roster and lease state when the owning level unloads. */
     public void clearTransientFarmerAssignments() {
         farmerRoster.clear();
+        heldUntil.clear();
+        holdFailures.clear();
         for (VillageWorkCell cell : workCells.values()) {
             VillageWorkCell.WorkLease lease = cell.getActiveLease();
             if (lease != null) {
@@ -340,14 +349,15 @@ public final class VillageFarmWork {
 
         List<Villager> farmers = eligibleFarmers(level);
         readyCells.sort(Comparator
-                .comparingInt(VillageWorkCell::getPendingWorkCount).reversed()
+                .comparingInt(this::leastFailures)
+                .thenComparing(Comparator.comparingInt(VillageWorkCell::getPendingWorkCount).reversed())
                 .thenComparingLong(cell -> -workAge(cell, gameTime))
                 .thenComparing(cell -> cell.getKey().chunkX())
                 .thenComparing(cell -> cell.getKey().chunkZ()));
 
         int assigned = 0;
         for (VillageWorkCell cell : readyCells) {
-            Villager farmer = selectFarmerForCell(cell, farmers);
+            Villager farmer = selectFarmerForCell(cell, farmers, gameTime);
             if (farmer == null) {
                 continue;
             }
@@ -404,12 +414,13 @@ public final class VillageFarmWork {
     }
 
     @Nullable
-    private Villager selectFarmerForCell(VillageWorkCell cell, List<Villager> farmers) {
+    private Villager selectFarmerForCell(VillageWorkCell cell, List<Villager> farmers, long gameTime) {
         Villager best = null;
         double bestDistance = Double.MAX_VALUE;
         for (Villager farmer : farmers) {
             UUID farmerId = farmer.getUUID();
-            if (getWorkCellLeasedTo(farmerId) != null || !isAvailableForCustomWork(farmer)) {
+            if (getWorkCellLeasedTo(farmerId) != null || !isAvailableForCustomWork(farmer)
+                    || !hasUnheldWork(farmerId, cell, gameTime)) {
                 continue;
             }
             BlockPos workPosition = nearestPendingWorkPosition(cell, workAnchor(farmer));
@@ -468,6 +479,7 @@ public final class VillageFarmWork {
         }
         WorkItem best = null;
         double bestDistance = Double.MAX_VALUE;
+        int bestFailures = Integer.MAX_VALUE;
         for (WorkItem.Kind kind : kinds) {
             Set<BlockPos> positions = switch (kind) {
                 case FARMLAND_REPAIR -> cell.getFarmlandRepairPositions();
@@ -481,9 +493,14 @@ public final class VillageFarmWork {
                     continue;
                 }
                 double distance = origin.distSqr(position);
-                if (distance < bestDistance) {
+                int failures = workItemFailures(farmerId, item);
+                if (failures > bestFailures) {
+                    continue;
+                }
+                if (failures < bestFailures || distance < bestDistance) {
                     best = item;
                     bestDistance = distance;
+                    bestFailures = failures;
                 }
             }
         }
@@ -990,6 +1007,82 @@ public final class VillageFarmWork {
     /** Whether this exact claim is still the current one on its target. */
     public boolean isClaimCurrent(ClaimLedger.Claim claim) {
         return owner.getClaimLedger().isCurrent(claim);
+    }
+
+    /** One farmer's failed item; another farmer may still be able to reach it. */
+    private record HeldItem(UUID farmerId, WorkItem item) {
+    }
+
+    /**
+     * Holds back, for one farmer, an item that farmer could not do, and counts the failure. The
+     * count ranks the item behind untried work after the hold ends, so a target that stays
+     * unreachable cannot keep the farmer from farther items. Both are village state because
+     * dispatch must see them.
+     */
+    public void holdWorkItem(UUID farmerId, WorkItem item, long gameTime) {
+        HeldItem key = new HeldItem(Objects.requireNonNull(farmerId, "farmerId"),
+                Objects.requireNonNull(item, "item"));
+        if (holdFailures.size() >= MAX_TRACKED_HOLDS) {
+            holdFailures.clear();
+            heldUntil.clear();
+        }
+        holdFailures.merge(key, 1, Integer::sum);
+        heldUntil.put(key, gameTime + FAILED_ITEM_HOLD_TICKS);
+    }
+
+    public int workItemFailures(UUID farmerId, WorkItem item) {
+        return holdFailures.getOrDefault(new HeldItem(farmerId, item), 0);
+    }
+
+    /** The fewest failures any farmer has had with any of the cell's items. */
+    private int leastFailures(VillageWorkCell cell) {
+        int least = Integer.MAX_VALUE;
+        for (Map.Entry<WorkItem.Kind, Set<BlockPos>> entry : Map.of(
+                WorkItem.Kind.FARMLAND_REPAIR, cell.getFarmlandRepairPositions(),
+                WorkItem.Kind.MATURE_CROP, cell.getMatureCropWorkPositions(),
+                WorkItem.Kind.ATTACHED_PUMPKIN, cell.getAttachedPumpkinPositions()).entrySet()) {
+            for (BlockPos position : entry.getValue()) {
+                WorkItem item = new WorkItem(entry.getKey(), position.asLong());
+                int failures = 0;
+                for (Map.Entry<HeldItem, Integer> failed : holdFailures.entrySet()) {
+                    if (failed.getKey().item().equals(item)) {
+                        failures = Math.max(failures, failed.getValue());
+                    }
+                }
+                least = Math.min(least, failures);
+            }
+        }
+        return least == Integer.MAX_VALUE ? 0 : least;
+    }
+
+    public boolean isWorkItemHeld(UUID farmerId, WorkItem item, long gameTime) {
+        return workItemHeldUntil(farmerId, item) > gameTime;
+    }
+
+    /** The game time until which the item is held back from the farmer, or 0. */
+    public long workItemHeldUntil(UUID farmerId, WorkItem item) {
+        return heldUntil.getOrDefault(new HeldItem(farmerId, item), 0L);
+    }
+
+    /** Forgets every farmer's failures with the item: it was done, or it is gone. */
+    public void clearWorkItemHolds(WorkItem item) {
+        heldUntil.keySet().removeIf(key -> key.item().equals(item));
+        holdFailures.keySet().removeIf(key -> key.item().equals(item));
+    }
+
+    private boolean hasUnheldWork(UUID farmerId, VillageWorkCell cell, long gameTime) {
+        return hasUnheld(farmerId, WorkItem.Kind.FARMLAND_REPAIR, cell.getFarmlandRepairPositions(), gameTime)
+                || hasUnheld(farmerId, WorkItem.Kind.MATURE_CROP, cell.getMatureCropWorkPositions(), gameTime)
+                || hasUnheld(farmerId, WorkItem.Kind.ATTACHED_PUMPKIN, cell.getAttachedPumpkinPositions(), gameTime);
+    }
+
+    private boolean hasUnheld(UUID farmerId, WorkItem.Kind kind, Set<BlockPos> positions, long gameTime) {
+        for (BlockPos position : positions) {
+            if (!isWorkItemHeld(farmerId, new WorkItem(kind, position.asLong()), gameTime)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean isPending(WorkItem item) {

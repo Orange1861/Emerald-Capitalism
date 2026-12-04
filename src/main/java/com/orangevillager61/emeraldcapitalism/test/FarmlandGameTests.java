@@ -472,7 +472,8 @@ public class FarmlandGameTests {
                         + helper.getLevel().getBlockState(repairPos) + ", lease="
                         + village.getWorkCellLeasedTo(farmer.getUUID()) + ", walkTarget="
                         + farmer.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElse(null)
-                        + ", path=" + farmer.getBrain().getMemory(MemoryModuleType.PATH).orElse(null));
+                        + ", path=" + farmer.getBrain().getMemory(MemoryModuleType.PATH).orElse(null)
+                        + ", " + FarmerWorkBehaviorGameTests.snapshot(helper.getLevel(), farmer, village));
                 return;
             }
             helper.runAfterDelay(1, () -> awaitFarmlandRepair(

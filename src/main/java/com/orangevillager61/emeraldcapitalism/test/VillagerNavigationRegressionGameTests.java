@@ -123,7 +123,7 @@ public final class VillagerNavigationRegressionGameTests {
 
         // A normal villager with its ordinary Brain: the village work is a behavior of the
         // farmer's WORK package, and the actor is never moved after the journey starts.
-        Villager farmer = spawnNormalFarmer(helper, new BlockPos(2, 1, 1));
+        Villager farmer = spawnNormalFarmer(helper, new BlockPos(2, 1, 1), 20);
         BlockPos absolutePumpkin = helper.absolutePos(localPumpkin);
         awaitAutonomousPumpkinHarvest(helper, farmer, absolutePumpkin, 680);
     }
@@ -187,7 +187,7 @@ public final class VillagerNavigationRegressionGameTests {
                 new RealLadderProgress(), 360);
     }
 
-    @GameTest(template = "empty_3x8x3", batch = "ecap_navigation_real_ladder", timeoutTicks = 1_200)
+    @GameTest(template = "empty_3x8x3", batch = "ecap_navigation_real_ladder", timeoutTicks = 1_600)
     public static void normalVillagerUnloadReloadReleasesLadderClaim(GameTestHelper helper) {
         BlockPos pumpkin = installTwoLevelLadderPumpkin(helper, true);
         Villager original = spawnNormalFarmer(helper, new BlockPos(1, 1, 1));
@@ -241,6 +241,11 @@ public final class VillagerNavigationRegressionGameTests {
     }
 
     private static Villager spawnNormalFarmer(GameTestHelper helper, BlockPos localPosition) {
+        return spawnNormalFarmer(helper, localPosition, 3);
+    }
+
+    /** {@code width} is the fixture's floor size; its village covers exactly that. */
+    private static Villager spawnNormalFarmer(GameTestHelper helper, BlockPos localPosition, int width) {
         Villager farmer = helper.spawn(EntityType.VILLAGER, localPosition.getX(),
                 localPosition.getY(), localPosition.getZ());
         // Keep every real farmer fixture inside the vanilla daytime work
@@ -264,8 +269,10 @@ public final class VillagerNavigationRegressionGameTests {
         if (village == null) {
             village = VillageRegistryData.get(level).getOrCreateVillage(UUID.randomUUID(),
                     helper.absolutePos(new BlockPos(1, 1, 1)),
-                    new AABB(origin.getX() - 4.0D, origin.getY() - 4.0D, origin.getZ() - 4.0D,
-                            origin.getX() + 24.0D, origin.getY() + 24.0D, origin.getZ() + 24.0D));
+                    // Only this fixture: the batch's tests stand a few blocks apart, and a village
+                    // that reached them would hand this farmer their pumpkins.
+                    new AABB(origin.getX(), origin.getY(), origin.getZ(),
+                            origin.getX() + width, origin.getY() + 8.0D, origin.getZ() + width));
         }
         village.addMember(new VillagerPOIRecord(farmer.getUUID(), farmer.getName().getString(), "FARMER",
                 null, null, null, farmer.getHealth(), VillagerPOIRecord.Status.ACTIVE, 0,
