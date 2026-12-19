@@ -27,6 +27,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
+import java.util.UUID;
+
 /**
  * Farmer pumpkin work: a naturally grown attached pumpkin is discovered as an exact work item,
  * deduplicated, revalidated against the world, claimed by owner and generation, and harvested into
@@ -218,12 +220,47 @@ public final class FarmerPumpkinGameTests {
 
         Villager farmer = ordinaryFarmer(helper, village, new BlockPos(2, 1, 10), new BlockPos(1, 1, 10));
         helper.succeedWhen(() -> {
-            helper.assertTrue(level.getBlockState(far).isAir(), "the farther pumpkin has not been harvested yet");
+            helper.assertTrue(level.getBlockState(far).isAir(), "the farther pumpkin has not been harvested yet: "
+                    + FarmerWorkBehaviorGameTests.snapshot(level, farmer, village));
             helper.assertValueEqual(farmer.getInventory().countItem(Items.PUMPKIN), 1,
                     "the farmer did not collect the farther pumpkin");
             helper.assertTrue(level.getBlockState(near).is(Blocks.PUMPKIN),
                     "the enclosed pumpkin was taken");
         });
+    }
+
+    @GameTest(template = "empty_20x3x20")
+    public static void aFailedPumpkinIsRankedBehindUntriedWorkForThatFarmerOnly(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        installFloor(helper);
+        BlockPos nearLocal = new BlockPos(6, 1, 4);
+        BlockPos farLocal = new BlockPos(14, 1, 4);
+        installAttachedPumpkin(helper, nearLocal);
+        installAttachedPumpkin(helper, farLocal);
+        WorkItem near = new WorkItem(WorkItem.Kind.ATTACHED_PUMPKIN, helper.absolutePos(nearLocal).asLong());
+        WorkItem far = new WorkItem(WorkItem.Kind.ATTACHED_PUMPKIN, helper.absolutePos(farLocal).asLong());
+        VillageRecord village = FarmerWorkBehaviorGameTests.village(helper);
+        village.farmWork().discoverAttachedPumpkins(level, 64, level.getGameTime());
+        Villager farmer = FarmerWorkBehaviorGameTests.farmer(helper, village, new BlockPos(2, 1, 4));
+        UUID farmerId = farmer.getUUID();
+        long now = level.getGameTime();
+
+        village.farmWork().holdWorkItem(farmerId, near, now);
+        long held = village.farmWork().workItemHeldUntil(farmerId, near);
+        helper.assertTrue(village.farmWork().isWorkItemHeld(farmerId, near, now), "the failed item was not held");
+        helper.assertFalse(village.farmWork().isWorkItemHeld(UUID.randomUUID(), near, now),
+                "one farmer's failure held the item from another farmer");
+
+        // After the hold the nearer item is offered again, but behind the one never failed. The two
+        // pumpkins may share a work cell or not, so dispatch and selection must both rank them.
+        helper.assertValueEqual(village.dispatchFarmerWork(level, held), 1, "no cell was offered");
+        helper.assertTrue(far.equals(village.farmWork().nextWorkItem(farmerId, farmer.blockPosition(),
+                        java.util.List.of(WorkItem.Kind.ATTACHED_PUMPKIN), item -> true)),
+                "the failed nearer pumpkin was chosen ahead of the untried farther one");
+        village.farmWork().clearWorkItemHolds(near);
+        helper.assertValueEqual(village.farmWork().workItemFailures(farmerId, near), 0,
+                "clearing did not forget the failures");
+        helper.succeed();
     }
 
     // ------------------------------------------------------------------ fixtures

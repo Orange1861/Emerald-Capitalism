@@ -58,7 +58,7 @@ import java.util.Optional;
  *
  * <p>Interruptions: the Brain does not stop a running behavior when the activity changes, so
  * {@code canStillUse} ends it for panic, raid, rest, trading, a lost lease (bank employment,
- * expiry), a replaced walk target, and work resumed by vanilla at the job site. A stopped task
+ * expiry), a walk target replaced by another intent, and work resumed by vanilla at the job site. A stopped task
  * releases its claim and lease; nothing is saved, and the work is found again from the queue.
  */
 public final class FarmerWorkBehavior extends Behavior<Villager> implements VillagerTaskSource {
@@ -73,10 +73,13 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
     private static final int CLOSE_ENOUGH = 1;
     private static final long JOURNEY_TIMEOUT_TICKS = 600L;
     private static final int EMPTY_LOOKUP_TICKS = 100;
-    private static final int FAILED_TARGET_RETRY_TICKS = 100;
+    /** After a lease whose items turned out to be taken or invalid; other cells may have work. */
+    private static final int NO_ITEM_LOOKUP_TICKS = 40;
     private static final int AFTER_WORK_LOOKUP_TICKS = 20;
     private static final int ROUTE_RETRY_TICKS = 10;
     private static final int MAX_ROUTE_RETRIES = 5;
+    /** Times one task takes its walk target back from a plain vanilla write before it gives up. */
+    private static final int MAX_REASSERTIONS = 8;
 
     private static final List<WorkItem.Kind> KINDS = List.of(
             WorkItem.Kind.MATURE_CROP, WorkItem.Kind.FARMLAND_REPAIR, WorkItem.Kind.ATTACHED_PUMPKIN);
@@ -86,7 +89,6 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
     private final BrainMovementIntent intent = new BrainMovementIntent(
             "emeraldcapitalism:farmer_work", BrainMovementIntent.ORDINARY, JOURNEY_TIMEOUT_TICKS);
     private final TaskLifecycle task = new TaskLifecycle();
-    private final Map<WorkItem, Long> failedItemsUntil = new HashMap<>();
     @Nullable
     private VillageRecord village;
     @Nullable
@@ -96,6 +98,7 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
     private long nextLookupTick;
     private long nextRouteAttemptTick;
     private int routeRetries;
+    private int reassertions;
 
     public FarmerWorkBehavior() {
         super(Map.of(MemoryModuleType.WALK_TARGET, MemoryStatus.VALUE_ABSENT), RUN_TICKS, RUN_TICKS);
@@ -152,7 +155,7 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
         if (!selectAndClaim(level, farmer, gameTime)) {
             assigned.releaseFarmerLeases(farmer.getUUID());
             village = null;
-            nextLookupTick = earliestFailureExpiry(gameTime);
+            nextLookupTick = gameTime + NO_ITEM_LOOKUP_TICKS;
             return false;
         }
         return true;
@@ -179,7 +182,19 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
                 || !village.farmWork().isClaimCurrent(claim)) {
             return false;
         }
-        return intent.observe(farmer, gameTime) != BrainMovementIntent.Status.REPLACED;
+        BrainMovementIntent.Status status = intent.observe(farmer, gameTime);
+        if (status != BrainMovementIntent.Status.REPLACED) {
+            return true;
+        }
+        // A target nobody published is vanilla's job-site strolling (or a similar plain write):
+        // village work outranks it, so the journey takes the target back. A target another intent
+        // published, or a writer that keeps winning, ends the task.
+        if (BrainMovementIntent.ownerOf(farmer.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElse(null)) == null
+                && ++reassertions <= MAX_REASSERTIONS) {
+            publishWalk(farmer, gameTime);
+            return true;
+        }
+        return false;
     }
 
     @Override
@@ -230,6 +245,7 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
         if (!stillWorthDoing(level)) {
             // Another farmer or vanilla took it, or the block changed: drop it, not a failure.
             task.interrupt(TaskInterruption.TARGET_INVALIDATED);
+            village.farmWork().clearWorkItemHolds(item);
             giveUpItem(farmer, gameTime, false);
             intent.release(farmer);
             pickNext(level, farmer, gameTime);
@@ -281,7 +297,7 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
         giveUpItem(farmer, gameTime, true);
         intent.release(farmer);
         if (failed != null) {
-            failedItemsUntil.put(failed, gameTime + FAILED_TARGET_RETRY_TICKS);
+            village.farmWork().holdWorkItem(farmer.getUUID(), failed, gameTime);
         }
         pickNext(level, farmer, gameTime);
     }
@@ -303,6 +319,7 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
             return;
         }
         task.complete();
+        village.farmWork().clearWorkItemHolds(item);
         giveUpItem(farmer, gameTime, false);
         pickNext(level, farmer, gameTime);
     }
@@ -320,13 +337,12 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
     // ------------------------------------------------------------------ item selection and claims
 
     private boolean selectAndClaim(ServerLevel level, Villager farmer, long gameTime) {
-        failedItemsUntil.values().removeIf(until -> until <= gameTime);
         VillageRecord assigned = village;
         if (assigned == null) {
             return false;
         }
         WorkItem next = assigned.farmWork().nextWorkItem(farmer.getUUID(), farmer.blockPosition(), KINDS,
-                candidate -> !failedItemsUntil.containsKey(candidate)
+                candidate -> !assigned.farmWork().isWorkItemHeld(farmer.getUUID(), candidate, gameTime)
                         && (candidate.kind() != WorkItem.Kind.FARMLAND_REPAIR
                         || assigned.isFarmlandRepairEnabled())
                         && (candidate.kind() != WorkItem.Kind.ATTACHED_PUMPKIN || canStorePumpkin(farmer)));
@@ -340,6 +356,7 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
         item = next;
         claim = taken.get();
         routeRetries = 0;
+        reassertions = 0;
         nextRouteAttemptTick = 0L;
         task.start();
         task.advance(TaskStage.CLAIM);
@@ -437,7 +454,9 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
     }
 
     private boolean inReach(Villager farmer) {
-        return item != null && farmer.blockPosition().distSqr(position())
+        // A farmer still on a ladder is within range of a block through the floor above; it
+        // finishes the climb before it works.
+        return item != null && !farmer.onClimbable() && farmer.blockPosition().distSqr(position())
                 <= (item.kind() == WorkItem.Kind.ATTACHED_PUMPKIN ? PUMPKIN_REACH_SQ : ARRIVAL_DISTANCE_SQ);
     }
 
@@ -533,28 +552,19 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
                 && !farmer.getBrain().hasMemoryValue(MemoryModuleType.BREED_TARGET);
     }
 
-    /** Keeps village work from taking the walk target away from the farmer's vanilla job-site work. */
+    /**
+     * True on the tick vanilla's work-at-POI behavior uses the farmer's job site. Vanilla's own
+     * job-site strolling is not a reason to yield: it writes {@code WALK_TARGET} whether or not
+     * another behavior holds it, so the journey re-asserts its target instead (see
+     * {@link #canStillUse}).
+     */
     private static boolean vanillaJobSiteWorkActive(ServerLevel level, Villager farmer) {
         GlobalPos jobSite = farmer.getBrain().getMemory(MemoryModuleType.JOB_SITE).orElse(null);
         if (jobSite == null || jobSite.dimension() != level.dimension()) {
             return false;
         }
         Long lastWorkedAtPoi = farmer.getBrain().getMemory(MemoryModuleType.LAST_WORKED_AT_POI).orElse(null);
-        if (lastWorkedAtPoi != null && level.getGameTime() - lastWorkedAtPoi <= 1L) {
-            return true;
-        }
-        WalkTarget walkTarget = farmer.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElse(null);
-        return walkTarget != null
-                && walkTarget.getTarget().currentBlockPosition().equals(jobSite.pos())
-                && !jobSite.pos().closerToCenterThan(farmer.position(), 1.73D);
-    }
-
-    private long earliestFailureExpiry(long gameTime) {
-        long earliest = Long.MAX_VALUE;
-        for (long until : failedItemsUntil.values()) {
-            earliest = Math.min(earliest, until);
-        }
-        return earliest == Long.MAX_VALUE ? gameTime + EMPTY_LOOKUP_TICKS : earliest;
+        return lastWorkedAtPoi != null && level.getGameTime() - lastWorkedAtPoi <= 1L;
     }
 
     private void debug(Villager farmer, long gameTime, String label) {

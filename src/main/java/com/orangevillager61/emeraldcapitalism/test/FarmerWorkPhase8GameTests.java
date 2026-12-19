@@ -631,7 +631,8 @@ public final class FarmerWorkPhase8GameTests {
                     + ", published=" + publishedByFarmerWork[0]
                     + ", activities=" + farmer.getBrain().getActiveActivities()
                     + ", navDone=" + farmer.getNavigation().isDone()
-                    + ", path=" + farmer.getBrain().getMemory(MemoryModuleType.PATH).isPresent());
+                    + ", path=" + farmer.getBrain().getMemory(MemoryModuleType.PATH).isPresent()
+                    + ", " + FarmerWorkBehaviorGameTests.snapshot(helper.getLevel(), farmer, village));
             return;
         }
         helper.runAfterDelay(1, () -> awaitQueuedCropJourney(
