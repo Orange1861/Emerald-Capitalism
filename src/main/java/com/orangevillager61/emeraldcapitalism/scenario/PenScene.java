@@ -4,6 +4,9 @@ import com.orangevillager61.emeraldcapitalism.util.EntityCreation;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import com.orangevillager61.emeraldcapitalism.world.village.VillagerPOIRecord;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -243,6 +246,7 @@ abstract class PenScene implements Scenario {
             hostile = EntityCreation.create(EntityType.PILLAGER, level);
             BlockPos pos = at(local);
             hostile.moveTo(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, 0.0F, 0.0F);
+            hostile.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.CROSSBOW));
             hostile.setNoAi(true);
             hostile.setInvulnerable(true);
             hostile.setPersistenceRequired();

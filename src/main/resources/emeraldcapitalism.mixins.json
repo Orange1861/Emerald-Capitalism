@@ -20,7 +20,8 @@
     "MobMeleeReachMixin",
     "MoveToTargetSinkMixin",
     "ZombieDoorBreakingMixin",
-    "ZombieVillagerConversionMixin"
+    "ZombieVillagerConversionMixin",
+    "VillagerHostilesSensorMixin"
   ],
   "injectors": {
     "defaultRequire": 1

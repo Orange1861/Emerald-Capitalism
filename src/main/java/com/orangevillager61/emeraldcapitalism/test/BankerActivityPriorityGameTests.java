@@ -7,6 +7,9 @@ import com.orangevillager61.emeraldcapitalism.block.BankBlock;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
 import com.orangevillager61.emeraldcapitalism.test.BankerWorkSideGameTests.Site;
 import com.orangevillager61.emeraldcapitalism.util.EntityCreation;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -122,6 +125,7 @@ public final class BankerActivityPriorityGameTests {
             Villager banker = site.banker();
             pillager.moveTo(banker.getX() + 3.0D, banker.getY(), banker.getZ(), 0.0F, 0.0F);
             // Held and harmless: the banker reacts to it being there.
+            pillager.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.CROSSBOW));
             pillager.setNoAi(true);
             pillager.setInvulnerable(true);
             pillager.setPersistenceRequired();
@@ -248,6 +252,7 @@ public final class BankerActivityPriorityGameTests {
         Pillager pillager = EntityCreation.create(EntityType.PILLAGER, helper.getLevel());
         BlockPos pos = helper.absolutePos(new BlockPos(x, 1, z));
         pillager.moveTo(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, 0.0F, 0.0F);
+        pillager.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.CROSSBOW));
         pillager.setNoAi(true);
         pillager.setInvulnerable(true);
         pillager.setPersistenceRequired();

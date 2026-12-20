@@ -4,6 +4,9 @@ import com.orangevillager61.emeraldcapitalism.util.EntityCreation;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import com.orangevillager61.emeraldcapitalism.world.village.VillagerPOIRecord;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
@@ -314,6 +317,7 @@ public final class MixedVillageScene implements Scenario {
         BlockPos pos = origin.offset(HOSTILE);
         pillager.moveTo(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, 0.0F, 0.0F);
         // Held and harmless: the villagers react to it being there, not to anything it does.
+        pillager.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.CROSSBOW));
         pillager.setNoAi(true);
         pillager.setInvulnerable(true);
         pillager.setPersistenceRequired();

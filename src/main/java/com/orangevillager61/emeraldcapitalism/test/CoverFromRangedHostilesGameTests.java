@@ -4,6 +4,9 @@ import com.mojang.datafixers.util.Pair;
 import com.orangevillager61.emeraldcapitalism.behavior.CoverSeekingFlee;
 import com.orangevillager61.emeraldcapitalism.behavior.VillagerGoalPackageIntegration;
 import com.orangevillager61.emeraldcapitalism.util.EntityCreation;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -12,6 +15,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.behavior.BehaviorControl;
 import net.minecraft.world.entity.ai.behavior.VillagerGoalPackages;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
@@ -81,6 +85,32 @@ public final class CoverFromRangedHostilesGameTests {
                 });
     }
 
+    /** Natural AI: a pillager with no crossbow is ignored until it is armed again. */
+    @GameTest(template = "empty_20x3x20", batch = "ecap_ranged_cover", timeoutTicks = 300)
+    public static void villagerIgnoresAPillagerUntilItHoldsACrossbow(GameTestHelper helper) {
+        if (helper.getLevel().getDifficulty() == Difficulty.PEACEFUL) {
+            helper.fail("panic needs difficulty easy or higher");
+            return;
+        }
+        installFloor(helper);
+        Villager villager = helper.spawn(EntityType.VILLAGER, 10, 1, 10);
+        Monster pillager = held(helper, EntityType.PILLAGER, 6, 10);
+        pillager.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+
+        helper.runAfterDelay(60, () -> {
+            helper.assertFalse(villager.getBrain().hasMemoryValue(MemoryModuleType.NEAREST_HOSTILE),
+                    "an unarmed pillager was sensed as hostile");
+            helper.assertFalse(villager.getBrain().isActive(Activity.PANIC),
+                    "the villager panicked at an unarmed pillager");
+            pillager.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.CROSSBOW));
+            poll(helper, 100, () -> villager.getBrain().isActive(Activity.PANIC),
+                    () -> "the villager did not panic once the pillager was armed", () -> {
+                        pillager.discard();
+                        helper.succeed();
+                    });
+        });
+    }
+
     /** Component: both walk-away movers are wrapped once, nothing else changes, and wrapping is idempotent. */
     @GameTest(template = "empty_3x3x3")
     public static void panicPackageWrapsBothMoversOnceAndKeepsVanillaOrder(GameTestHelper helper) {
@@ -108,6 +138,9 @@ public final class CoverFromRangedHostilesGameTests {
         BlockPos pos = helper.absolutePos(new BlockPos(x, 1, z));
         monster.moveTo(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, 0.0F, 0.0F);
         // Held and harmless: the villager reacts to it being there, not to anything it does.
+        if (type == EntityType.PILLAGER) {
+            monster.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.CROSSBOW));
+        }
         monster.setNoAi(true);
         monster.setInvulnerable(true);
         monster.setPersistenceRequired();
