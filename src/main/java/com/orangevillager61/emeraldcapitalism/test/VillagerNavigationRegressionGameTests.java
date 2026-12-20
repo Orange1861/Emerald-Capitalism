@@ -689,7 +689,9 @@ public final class VillagerNavigationRegressionGameTests {
 
         BlockPos selected = absolutePumpkin.west();
         farmer.moveTo(selected.getX() + 0.5D, selected.getY(), selected.getZ() + 0.5D, 0.0F, 0.0F);
-        behavior.tickOrStop(level, farmer, level.getGameTime() + 1);
+        for (int tick = 1; tick <= FarmerWorkBehavior.PUMPKIN_BREAK_TICKS + 1; tick++) {
+            behavior.tickOrStop(level, farmer, level.getGameTime() + tick);
+        }
         helper.assertTrue(level.getBlockState(absolutePumpkin).isAir(),
                 "the selected navigation endpoint did not allow the farmer to execute the job");
         helper.assertTrue(farmer.getInventory().countItem(net.minecraft.world.item.Items.PUMPKIN) > 0,

@@ -15,6 +15,12 @@ import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageWorkCell;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.entity.ai.behavior.BlockPosTracker;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.server.level.ServerLevel;
@@ -80,6 +86,9 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
     private static final int MAX_ROUTE_RETRIES = 5;
     /** Times one task takes its walk target back from a plain vanilla write before it gives up. */
     private static final int MAX_REASSERTIONS = 8;
+    /** As long as a player takes to break a pumpkin by hand. */
+    public static final int PUMPKIN_BREAK_TICKS = 30;
+    private static final int BREAK_EFFECT_INTERVAL_TICKS = 4;
 
     private static final List<WorkItem.Kind> KINDS = List.of(
             WorkItem.Kind.MATURE_CROP, WorkItem.Kind.FARMLAND_REPAIR, WorkItem.Kind.ATTACHED_PUMPKIN);
@@ -99,6 +108,7 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
     private long nextRouteAttemptTick;
     private int routeRetries;
     private int reassertions;
+    private int breakTicks;
 
     public FarmerWorkBehavior() {
         super(Map.of(MemoryModuleType.WALK_TARGET, MemoryStatus.VALUE_ABSENT), RUN_TICKS, RUN_TICKS);
@@ -268,6 +278,7 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
             interactAndContinue(level, farmer, gameTime);
             return;
         }
+        stopBreaking(farmer);
         BrainMovementIntent.Status status = intent.observe(farmer, gameTime);
         switch (status) {
             case MOVING -> {
@@ -327,6 +338,10 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
             task.advance(TaskStage.INTERACT);
         }
         intent.release(farmer);
+        if (item.kind() == WorkItem.Kind.ATTACHED_PUMPKIN && breakTicks < PUMPKIN_BREAK_TICKS) {
+            breakPumpkin(level, farmer);
+            return;
+        }
         boolean done = switch (item.kind()) {
             case MATURE_CROP -> harvestCrop(level, farmer);
             case FARMLAND_REPAIR -> restoreFarmland(level);
@@ -400,6 +415,7 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
 
     /** Releases this task's claim only; the cell lease stays so the next item can be taken. */
     private void giveUpItem(Villager farmer, long gameTime, boolean failed) {
+        stopBreaking(farmer);
         if (village != null && item != null && claim != null) {
             if (failed) {
                 village.farmWork().releaseWorkItem(farmer.getUUID(), item, claim);
@@ -491,6 +507,36 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
     }
 
     // ------------------------------------------------------------------ interactions
+
+    /** One tick of work on a pumpkin: the villager stays put, and the block cracks, sounds and sheds. */
+    private void breakPumpkin(ServerLevel level, Villager farmer) {
+        BlockPos pos = position();
+        BlockState state = level.getBlockState(pos);
+        // Vanilla's job-site stroll would walk the farmer off mid-swing.
+        WalkTarget stroll = farmer.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElse(null);
+        if (stroll != null && BrainMovementIntent.ownerOf(stroll) == null) {
+            farmer.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+        }
+        farmer.getBrain().setMemory(MemoryModuleType.LOOK_TARGET, new BlockPosTracker(pos));
+        level.destroyBlockProgress(farmer.getId(), pos, breakTicks * 10 / PUMPKIN_BREAK_TICKS);
+        if (breakTicks % BREAK_EFFECT_INTERVAL_TICKS == 0) {
+            SoundType sound = state.getSoundType(level, pos, farmer);
+            farmer.swing(InteractionHand.MAIN_HAND);
+            level.playSound(null, pos, sound.getHitSound(), SoundSource.BLOCKS,
+                    (sound.getVolume() + 1.0F) / 4.0F, sound.getPitch() * 0.5F);
+            level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, state),
+                    pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D, 6, 0.3D, 0.3D, 0.3D, 0.05D);
+        }
+        breakTicks++;
+    }
+
+    /** Clears the crack overlay; the next pumpkin, or a return to this one, starts over. */
+    private void stopBreaking(Villager farmer) {
+        if (breakTicks > 0 && item != null && farmer.level() instanceof ServerLevel level) {
+            level.destroyBlockProgress(farmer.getId(), position(), -1);
+        }
+        breakTicks = 0;
+    }
 
     private boolean harvestCrop(ServerLevel level, Villager farmer) {
         BlockPos pos = position();
