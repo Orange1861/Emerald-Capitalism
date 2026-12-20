@@ -517,7 +517,6 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
         if (stroll != null && BrainMovementIntent.ownerOf(stroll) == null) {
             farmer.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
         }
-        farmer.getNavigation().stop();
         farmer.getBrain().setMemory(MemoryModuleType.LOOK_TARGET, new BlockPosTracker(pos));
         level.destroyBlockProgress(farmer.getId(), pos, breakTicks * 10 / PUMPKIN_BREAK_TICKS);
         if (breakTicks % BREAK_EFFECT_INTERVAL_TICKS == 0) {
