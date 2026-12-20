@@ -127,6 +127,7 @@
         "bankeractivityprioritygametests.bankerholdstheworksidethroughthebellhours",
         "coverfromrangedhostilesgametests.panickingvillagerstillfleesameleehostileintheopen",
         "coverfromrangedhostilesgametests.panickingvillagerwalksbehindcoverfromapillager",
+        "coverfromrangedhostilesgametests.villagerignoresapillageruntilitholdsacrossbow",
         "coverfromrangedhostilesgametests.panicpackagewrapsbothmoversonceandkeepsvanillaorder",
         "bankeractivityprioritygametests.trappedbankerreactstoavisiblehostilelikeanytrappedvillager",
         "bankeractivityprioritygametests.bankerscheduleworksthebellhoursandkeepstherest",

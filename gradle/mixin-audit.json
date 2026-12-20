@@ -260,6 +260,20 @@
       "supportedEventAlternative": "No supported goal-construction event replaces the predicate before the zombie stores it."
     },
     {
+      "id": "unarmed-pillager-hostility",
+      "config": "src/main/resources/emeraldcapitalism.mixins.json",
+      "side": "server",
+      "auditMode": "gametest",
+      "mixins": ["VillagerHostilesSensorMixin"],
+      "invariant": "A pillager holding no crossbow in either hand is not a villager hostile; re-arming it makes it one again at the next sensor scan.",
+      "tests": [
+        "coverfromrangedhostilesgametests.villagerignoresapillageruntilitholdsacrossbow"
+      ],
+      "target": "net.minecraft.world.entity.ai.sensing.VillagerHostilesSensor#isMatchingEntity",
+      "injectionPoint": "HEAD; return false only for a pillager holding no CrossbowItem",
+      "supportedEventAlternative": "NeoForge offers no per-entity hook for the villager hostile sensor."
+    },
+    {
       "id": "zombie-villager-conversion",
       "config": "src/main/resources/emeraldcapitalism.mixins.json",
       "side": "server",

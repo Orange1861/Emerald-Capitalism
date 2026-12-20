@@ -25,6 +25,9 @@ public class VillagerHostilesSensorMixin {
 
     @Inject(method = "isMatchingEntity", at = @At("HEAD"), cancellable = true, require = 1)
     private void ignoreUnarmedPillagers(
+            //? if >=1.21.4 {
+            /*net.minecraft.server.level.ServerLevel level,
+            *///?}
             LivingEntity villager,
             LivingEntity target,
             CallbackInfoReturnable<Boolean> cir
