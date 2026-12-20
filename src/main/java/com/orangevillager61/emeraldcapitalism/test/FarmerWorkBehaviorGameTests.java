@@ -16,6 +16,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.entity.player.Player;
@@ -306,6 +307,129 @@ public final class FarmerWorkBehaviorGameTests {
         FarmerWorkBehavior behavior = new FarmerWorkBehavior();
         helper.assertTrue(behavior.tryStart(level, farmer, level.getGameTime()), "the farmer work did not start");
         return new Running(village, farmer, work, behavior);
+    }
+
+    // ------------------------------------------------------------------ continuity between items
+
+    /**
+     * Crops on both sides of a chunk boundary lie in two work cells. The farmer must go from the
+     * last crop of one straight to the next, not end the task and walk back to its composter.
+     */
+    @GameTest(template = "empty_20x3x20", batch = "ecap_farmer_two_cells", timeoutTicks = 1_200)
+    public static void farmerWorkMovesOnToTheNextCellWithoutStopping(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        installFloor(helper);
+        level.setDayTime(2_500L);
+        level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING).set(true, level.getServer());
+        // The first local x that starts a new chunk.
+        int boundary = 16 - (helper.absolutePos(BlockPos.ZERO).getX() & 15);
+        helper.setBlock(new BlockPos(2, 1, 17), Blocks.COMPOSTER.defaultBlockState());
+        VillageRecord village = village(helper);
+        List<BlockPos> crops = new ArrayList<>();
+        for (int x : new int[] {boundary - 1, boundary}) {
+            for (int z = 2; z <= 3; z++) {
+                helper.setBlock(new BlockPos(x, 0, z), Blocks.FARMLAND.defaultBlockState());
+                helper.setBlock(new BlockPos(x, 1, z), Blocks.WHEAT.defaultBlockState()
+                        .setValue(CropBlock.AGE, CropBlock.MAX_AGE));
+                BlockPos crop = helper.absolutePos(new BlockPos(x, 1, z));
+                village.addFarmland(crop.below());
+                village.addMatureCropWork(crop, level.getGameTime());
+                crops.add(crop);
+            }
+        }
+        Villager farmer = helper.spawn(EntityType.VILLAGER, new BlockPos(3, 1, 17));
+        farmer.setVillagerData(farmer.getVillagerData().setProfession(VillagerProfession.FARMER));
+        farmer.refreshBrain(level);
+        farmer.setVillagerXp(1);
+        farmer.getBrain().setMemory(MemoryModuleType.JOB_SITE,
+                GlobalPos.of(level.dimension(), helper.absolutePos(new BlockPos(2, 1, 17))));
+        farmer.getBrain().setActiveActivityIfPossible(Activity.WORK);
+        village.addMember(new VillagerPOIRecord(farmer.getUUID(), farmer.getName().getString(), "FARMER",
+                null, null, null, farmer.getHealth(), VillagerPOIRecord.Status.ACTIVE, 0, level.getGameTime()));
+        village.refreshFarmerRoster(farmer);
+
+        boolean[] stopped = {false};
+        helper.onEachTick(() -> {
+            long left = crops.stream().filter(crop -> village.getMatureCropWorkQueue().contains(crop)).count();
+            boolean working = farmer.getBrain().getRunningBehaviors().stream()
+                    .anyMatch(FarmerWorkBehavior.class::isInstance);
+            if (left > 0 && left < crops.size() && !working) {
+                stopped[0] = true;
+                helper.fail("the farmer stopped work with " + left + " crops left: " + snapshot(level, farmer, village));
+            }
+            if (left == 0 && !stopped[0]) {
+                helper.succeed();
+            }
+        });
+    }
+
+    /**
+     * A journey that ends short of reach and is then taken over by vanilla's job-site stroll must
+     * not offer the same item again at once: the farmer would walk back and forth for good.
+     */
+    @GameTest(template = "empty_20x3x20", batch = "ecap_farmer_cut_short")
+    public static void farmerWorkHoldsAnItemWhoseRouteEndedShort(GameTestHelper helper) {
+        Running running = start(helper);
+        ServerLevel level = helper.getLevel();
+        Villager farmer = running.farmer();
+        WorkItem item = running.behavior().currentItem();
+        helper.assertTrue(item != null, "the task holds no item");
+        long now = level.getGameTime();
+        // What the movement sink does when a route is over.
+        farmer.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+        running.behavior().tickOrStop(level, farmer, now + 1);
+        for (int tick = 2; tick < 40 && running.behavior().currentItem() != null; tick++) {
+            farmer.getBrain().setMemory(MemoryModuleType.WALK_TARGET,
+                    new WalkTarget(farmer.blockPosition().east(3), 0.5F, 1));
+            running.behavior().tickOrStop(level, farmer, now + tick);
+        }
+        helper.assertTrue(running.behavior().currentItem() == null, "the task never ended");
+        helper.assertTrue(running.village().farmWork().isWorkItemHeld(farmer.getUUID(), item, now + 40),
+                "the item the route did not reach was offered again at once");
+        helper.succeed();
+    }
+
+    /** A farmer that has not landed cannot plan a route, which says nothing about the item. */
+    @GameTest(template = "empty_20x3x20", batch = "ecap_farmer_airborne")
+    public static void farmerWorkDoesNotFailAnItemWhileAirborne(GameTestHelper helper) {
+        Running running = start(helper);
+        ServerLevel level = helper.getLevel();
+        Villager farmer = running.farmer();
+        WorkItem item = running.behavior().currentItem();
+        // What the movement sink leaves when it finds no path.
+        farmer.setOnGround(false);
+        farmer.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+        farmer.getBrain().setMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, level.getGameTime());
+        running.behavior().tickOrStop(level, farmer, level.getGameTime() + 1);
+
+        helper.assertTrue(item != null && item.equals(running.behavior().currentItem()),
+                "the item was dropped while the farmer was in the air");
+        helper.assertTrue(farmer.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET),
+                "the route was not asked for again");
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------------ covered farmland
+
+    /** Farmland under a block cannot be restored: vanilla turns it straight back to dirt. */
+    @GameTest(template = "empty_20x3x20", batch = "ecap_farmer_covered")
+    public static void coveredFarmlandIsNotOfferedAsRepairWork(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        installFloor(helper);
+        VillageRecord village = village(helper);
+        village.setFarmlandRepairEnabled(true);
+        BlockPos covered = helper.absolutePos(WORK_LOCAL);
+        village.addFarmland(covered);
+        village.addToRepairQueue(covered);
+        helper.setBlock(WORK_LOCAL.above(), Blocks.STONE.defaultBlockState());
+        farmer(helper, village, FARMER_LOCAL);
+
+        helper.assertValueEqual(village.dispatchFarmerWork(level, level.getGameTime()), 0,
+                "a farmer was sent to repair farmland under a block");
+        helper.setBlock(WORK_LOCAL.above(), Blocks.AIR.defaultBlockState());
+        helper.assertValueEqual(village.dispatchFarmerWork(level, level.getGameTime()), 1,
+                "the uncovered farmland was not offered");
+        helper.succeed();
     }
 
     // ------------------------------------------------------------------ fixtures

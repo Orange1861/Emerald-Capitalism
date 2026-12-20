@@ -29,7 +29,7 @@ final class FarmerScene extends PenScene {
     static final String CROPS_ID = "farmer_crops";
     static final String PUMPKINS_ID = "farmer_pumpkins";
     static final String MIXED_ID = "farmer_mixed_work";
-    private static final BlockPos COMPOSTER = new BlockPos(1, 1, 1);
+    private static final BlockPos COMPOSTER = new BlockPos(2, 1, 2);
     private static final BlockPos SPAWN = new BlockPos(3, 1, 3);
     private static final BlockPos HOSTILE = new BlockPos(9, 1, 12);
     private static final BlockPos LOOSE_PUMPKIN = new BlockPos(17, 1, 4);

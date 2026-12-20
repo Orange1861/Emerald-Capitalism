@@ -106,14 +106,26 @@ abstract class PenScene implements Scenario {
             int dz = pos.getZ() - origin.getZ();
             BlockState state;
             if (dy == 0) {
-                state = FLOOR_LIGHTS.contains(new BlockPos(dx, 0, dz))
-                        ? Blocks.SEA_LANTERN.defaultBlockState() : Blocks.STONE.defaultBlockState();
+                state = floorState(dx, dz);
             } else if (dy <= 2 && (dx == 0 || dz == 0 || dx == SIZE - 1 || dz == SIZE - 1)) {
                 state = Blocks.GLASS.defaultBlockState();
             } else {
                 state = Blocks.AIR.defaultBlockState();
             }
             level.setBlock(pos, state, Block.UPDATE_ALL);
+        }
+    }
+
+    private static BlockState floorState(int dx, int dz) {
+        return FLOOR_LIGHTS.contains(new BlockPos(dx, 0, dz))
+                ? Blocks.SEA_LANTERN.defaultBlockState() : Blocks.STONE.defaultBlockState();
+    }
+
+    private static void buildFloor(ServerLevel level, BlockPos origin) {
+        for (int dx = 0; dx < SIZE; dx++) {
+            for (int dz = 0; dz < SIZE; dz++) {
+                level.setBlock(origin.offset(dx, 0, dz), floorState(dx, dz), Block.UPDATE_ALL);
+            }
         }
     }
 
@@ -392,6 +404,9 @@ abstract class PenScene implements Scenario {
         }
         // After the blocks, so nothing a removed container spilled is left behind.
         droppedItems().forEach(ItemEntity::discard);
+        // The floor too: a scene's farmland left here would be buried under the floor of one
+        // loaded from this floor, and registered as that village's farmland.
+        buildFloor(level, origin);
         level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING).set(mobGriefingBefore, level.getServer());
     }
 }

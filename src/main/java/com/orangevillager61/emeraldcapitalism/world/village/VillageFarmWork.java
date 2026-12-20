@@ -62,6 +62,8 @@ public final class VillageFarmWork {
     private int pumpkinSweepCursor;
     /** Transient: items a farmer could not do, held back until the stored game time. */
     private final Map<HeldItem, Long> heldUntil = new HashMap<>();
+    /** Queued repairs under a block, where farmland would turn straight back to dirt. Transient. */
+    private final Set<BlockPos> coveredRepairs = new HashSet<>();
     private final Map<HeldItem, Integer> holdFailures = new HashMap<>();
     private int pumpkinVerificationCursor;
 
@@ -315,6 +317,9 @@ public final class VillageFarmWork {
         // queue consumer reaches it. Revalidate queued work before assigning
         // a cell lease so stale entries cannot become custom work targets.
         for (VillageWorkCell cell : new ArrayList<>(workCells.values())) {
+            for (BlockPos position : cell.getFarmlandRepairPositions()) {
+                refreshRepairCover(level, position);
+            }
             for (BlockPos position : new ArrayList<>(cell.getMatureCropWorkPositions())) {
                 validateMatureCropWork(level, position);
             }
@@ -893,9 +898,26 @@ public final class VillageFarmWork {
         return true;
     }
 
+    /**
+     * Rechecks whether a queued repair lies under a block. A covered repair stays queued, so it
+     * is offered again once uncovered, but no farmer is sent to it meanwhile.
+     */
+    public boolean refreshRepairCover(ServerLevel level, BlockPos pos) {
+        if (!level.isLoaded(pos)) {
+            return coveredRepairs.contains(pos);
+        }
+        if (Blocks.FARMLAND.defaultBlockState().canSurvive(level, pos)) {
+            coveredRepairs.remove(pos);
+            return false;
+        }
+        coveredRepairs.add(pos.immutable());
+        return true;
+    }
+
     /** Removes a position from the repair queue. */
     public void removeFromRepairQueue(BlockPos pos) {
         Objects.requireNonNull(pos, "pos");
+        coveredRepairs.remove(pos);
         releaseRepairPositionClaim(pos);
         repairQueue.remove(pos);
         VillageWorkCell cell = workCells.get(VillageWorkCell.Key.from(pos));
@@ -1056,6 +1078,10 @@ public final class VillageFarmWork {
     }
 
     public boolean isWorkItemHeld(UUID farmerId, WorkItem item, long gameTime) {
+        if (item.kind() == WorkItem.Kind.FARMLAND_REPAIR
+                && coveredRepairs.contains(BlockPos.of(item.target()))) {
+            return true;
+        }
         return workItemHeldUntil(farmerId, item) > gameTime;
     }
 
