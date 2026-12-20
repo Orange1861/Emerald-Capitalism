@@ -461,7 +461,7 @@ public final class MovementRequestManagerRegressionGameTests {
     }
 
     @GameTest(template = "empty_20x3x20", batch = "ecap_movement_foreign_identity")
-    public static void changedRequestDoesNotAdoptEqualForeignWalkTargetAndCancelRestoresIt(
+    public static void changedRequestDoesNotAdoptEqualForeignWalkTargetAndCancelDropsIt(
             GameTestHelper helper) {
         installFloor(helper, 20);
         Villager villager = helper.spawn(EntityType.VILLAGER, 1, 1, 1);
@@ -498,12 +498,12 @@ public final class MovementRequestManagerRegressionGameTests {
         helper.assertTrue(MovementRequestManager.cancel(villager, request.handle(),
                         MovementRequestTerminationReason.ABANDONED),
                 "manager request could not be canceled");
-        helper.assertTrue(villager.getBrain().getMemory(MemoryModuleType.WALK_TARGET)
-                        .orElse(null) == foreignWalkTarget,
-                "cancel did not restore the preexisting foreign WALK_TARGET identity");
-        helper.assertTrue(villager.getBrain().getMemory(MemoryModuleType.LOOK_TARGET)
-                        .orElse(null) == foreignLookTarget,
-                "cancel did not restore the preexisting foreign LOOK_TARGET identity");
+        helper.assertFalse(villager.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET),
+                "cancel revived the displaced WALK_TARGET");
+        helper.assertFalse(villager.getBrain().hasMemoryValue(MemoryModuleType.PATH),
+                "cancel revived the displaced PATH");
+        helper.assertTrue(villager.getNavigation().isDone(),
+                "cancel restarted the displaced navigation route");
         helper.assertValueEqual(villager.getBrain().getMemory(
                         MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE).orElse(null), foreignFailure,
                 "cancel did not restore the preexisting foreign failure timestamp");
@@ -513,21 +513,21 @@ public final class MovementRequestManagerRegressionGameTests {
             // replan after that stale failure gate is no longer present.
             villager.getBrain().eraseMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE);
             helper.assertTrue(villager.getNavigation().moveTo(foreignPath, 0.6D),
-                    "restored semantic route could not safely replan");
+                    "a newer route could not be planned after the handoff");
             Path restoredPath = villager.getNavigation().getPath();
             helper.assertTrue(restoredPath != null && !restoredPath.isDone(),
-                    "restored route did not make a live path after delayed handoff");
-            // The restored semantic owner may publish the same target again
+                    "the newer route was not live after the delayed handoff");
+            // A later owner may publish an equal target again
             // after its sink starts. This is the later state the delayed old
             // sink must not erase.
             villager.getBrain().setMemory(MemoryModuleType.WALK_TARGET, foreignWalkTarget);
             staleSink.stopNow(helper.getLevel(), villager);
             helper.assertTrue(villager.getBrain().getMemory(MemoryModuleType.WALK_TARGET)
                             .orElse(null) == foreignWalkTarget,
-                    "old sink stop erased the restored equal-valued foreign target");
+                    "old sink stop erased a later equal-valued target");
             helper.assertTrue(villager.getNavigation().getPath() == restoredPath
                             && !restoredPath.isDone(),
-                    "old sink stop erased the replanned foreign navigation route");
+                    "old sink stop erased the later navigation route");
             helper.runAfterDelay(3, () -> {
                 helper.assertTrue(villager.blockPosition().distSqr(destination) <= 2.25D
                                 || villager.getNavigation().getPath() != null,
