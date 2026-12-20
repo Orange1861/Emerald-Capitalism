@@ -6,6 +6,7 @@ import com.orangevillager61.emeraldcapitalism.navigation.WorkItem;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillagerPOIRecord;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -114,6 +115,38 @@ public final class FarmerPumpkinGameTests {
             helper.assertTrue(village.farmWork().getClaimedPumpkinPositions().isEmpty(),
                     "the finished task kept its pumpkin claim");
         });
+    }
+
+    /** A pumpkin takes time: the farmer stays put while working, and nothing is taken early. */
+    @GameTest(template = "empty_20x3x20", batch = "ecap_farmer_pumpkin_breaking")
+    public static void aFarmerTakesTimeToBreakAPumpkin(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        installFloor(helper);
+        level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING).set(true, level.getServer());
+        VillageRecord village = FarmerWorkBehaviorGameTests.village(helper);
+        BlockPos local = new BlockPos(6, 1, 4);
+        installAttachedPumpkin(helper, local);
+        BlockPos pumpkin = helper.absolutePos(local);
+        village.farmWork().addAttachedPumpkinWork(pumpkin, level.getGameTime());
+        Villager farmer = FarmerWorkBehaviorGameTests.farmer(helper, village, local.west());
+        FarmerWorkBehaviorGameTests.workableNow(helper, farmer);
+        FarmerWorkBehavior behavior = new FarmerWorkBehavior();
+        long now = level.getGameTime();
+        helper.assertTrue(behavior.tryStart(level, farmer, now), "the pumpkin work did not start");
+
+        for (int tick = 1; tick <= FarmerWorkBehavior.PUMPKIN_BREAK_TICKS; tick++) {
+            behavior.tickOrStop(level, farmer, now + tick);
+            helper.assertTrue(level.getBlockState(pumpkin).is(Blocks.PUMPKIN), "broken after " + tick + " ticks");
+            helper.assertFalse(farmer.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET),
+                    "the farmer was sent elsewhere while breaking");
+            // What vanilla's job-site stroll writes.
+            farmer.getBrain().setMemory(MemoryModuleType.WALK_TARGET,
+                    new WalkTarget(farmer.blockPosition().west(3), 0.5F, 1));
+        }
+        behavior.tickOrStop(level, farmer, now + FarmerWorkBehavior.PUMPKIN_BREAK_TICKS + 1);
+        helper.assertTrue(level.getBlockState(pumpkin).isAir(), "the pumpkin was never broken");
+        helper.assertValueEqual(farmer.getInventory().countItem(Items.PUMPKIN), 1, "the pumpkin was not collected");
+        helper.succeed();
     }
 
     // ------------------------------------------------------------------ claims and inventory
