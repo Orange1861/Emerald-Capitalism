@@ -213,6 +213,22 @@ public final class ScenarioRunnerGameTests {
         runJobScene(helper, "lumberjack_shared_furnace", List.of(), "all_batches", "claimed");
     }
 
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_farmer_crops_twice", timeoutTicks = 9_000)
+    public static void farmerCropSceneRunsAgainOnTheSameSpot(GameTestHelper helper) {
+        runSceneTwice(helper, "farmer_crops", "drained", "harvested", "replanted", "repaired");
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_farmer_pumpkins_twice", timeoutTicks = 9_000)
+    public static void farmerPumpkinSceneRunsAgainOnTheSameSpot(GameTestHelper helper) {
+        runSceneTwice(helper, "farmer_pumpkins", "drained", "pumpkins", "bread", "loose");
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_farmer_mixed_twice", timeoutTicks = 11_000)
+    public static void farmerMixedWorkSceneRunsAgainOnTheSameSpot(GameTestHelper helper) {
+        runSceneTwice(helper, "farmer_mixed_work", "drained", "harvested", "replanted", "repaired",
+                "pumpkins", "bread", "loose");
+    }
+
     @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_farmer_crops", timeoutTicks = 5_000)
     public static void farmerCropSceneHarvestsReplantsAndRepairs(GameTestHelper helper) {
         runJobScene(helper, "farmer_crops", List.of(), "drained", "harvested", "replanted", "repaired");
@@ -288,8 +304,25 @@ public final class ScenarioRunnerGameTests {
     private static void runJobScene(GameTestHelper helper, String id, List<Step> steps, String last,
                                     @Nullable Player player, Consumer<String> beforeAction, Runnable cleanup,
                                     String... alsoPassed) {
+        runJobScene(helper, id, steps, last, player, beforeAction, cleanup, 0, null, alsoPassed);
+    }
+
+    /**
+     * Runs a scene, resets it, and runs it again one block higher and a little aside, which is where
+     * a player standing on the first scene's floor loads it.
+     */
+    private static void runSceneTwice(GameTestHelper helper, String id, String last, String... alsoPassed) {
+        runJobScene(helper, id, List.of(), last, null, action -> { }, () -> { }, 0,
+                () -> runJobScene(helper, id, List.of(), last, null, action -> { }, () -> { }, 1, null,
+                        alsoPassed),
+                alsoPassed);
+    }
+
+    private static void runJobScene(GameTestHelper helper, String id, List<Step> steps, String last,
+                                    @Nullable Player player, Consumer<String> beforeAction, Runnable cleanup,
+                                    int lift, @Nullable Runnable then, String... alsoPassed) {
         long previousDayTime = helper.getLevel().getDayTime();
-        BlockPos centre = helper.absolutePos(new BlockPos(MixedVillageScene.SIZE / 2, 1,
+        BlockPos centre = helper.absolutePos(new BlockPos(MixedVillageScene.SIZE / 2 + 3 * lift, 1 + lift,
                 MixedVillageScene.SIZE / 2));
         removeLeftoverVillages(helper, centre);
         Scenario scene;
@@ -318,7 +351,7 @@ public final class ScenarioRunnerGameTests {
         nextStep(helper, scene, steps, 0, last, List.of(alsoPassed), action -> {
             beforeAction.accept(action);
             return act(helper, finish, action, player);
-        }, finish);
+        }, finish, then);
     }
 
     /** Earlier batches may leave a village record reaching into this test area; a scene refuses it. */
@@ -344,12 +377,12 @@ public final class ScenarioRunnerGameTests {
 
     private static void nextStep(GameTestHelper helper, Scenario scene, List<Step> steps, int index,
                                  String last, List<String> alsoPassed, Predicate<String> take,
-                                 Runnable finish) {
+                                 Runnable finish, @Nullable Runnable then) {
         String checkpoint = index < steps.size() ? steps.get(index).after() : last;
         awaitCheckpoint(helper, scene, checkpoint, finish, () -> {
             if (index < steps.size()) {
                 if (take.test(steps.get(index).action())) {
-                    nextStep(helper, scene, steps, index + 1, last, alsoPassed, take, finish);
+                    nextStep(helper, scene, steps, index + 1, last, alsoPassed, take, finish, then);
                 }
                 return;
             }
@@ -359,6 +392,10 @@ public final class ScenarioRunnerGameTests {
             finish.run();
             if (!passed) {
                 failWithDetail(helper, result, "");
+                return;
+            }
+            if (then != null) {
+                then.run();
                 return;
             }
             helper.succeed();

@@ -205,6 +205,11 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
             // Ignored by a task that already ended.
             task.interrupt(stopReason(farmer));
         }
+        // A route that already ended short of reach did not get there: without a hold, a task
+        // cut short while retrying would pick the same item again straight away.
+        if (item != null && village != null && routeRetries > 0) {
+            village.farmWork().holdWorkItem(farmer.getUUID(), item, gameTime);
+        }
         giveUpItem(farmer, gameTime, task.stage() == TaskStage.FAIL);
         if (village != null) {
             village.releaseFarmerLeases(farmer.getUUID());
@@ -269,12 +274,25 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
                 // Vanilla's sink walks; nothing to do until it reports.
             }
             case NONE, ARRIVED, ROUTE_ENDED -> retryRoute(level, farmer, gameTime);
-            case UNREACHABLE -> failItem(level, farmer, gameTime, TaskInterruption.UNREACHABLE);
+            case UNREACHABLE -> {
+                if (canPlanRoute(farmer)) {
+                    failItem(level, farmer, gameTime, TaskInterruption.UNREACHABLE);
+                } else {
+                    // Navigation plans nothing in mid-air, which says nothing about the item.
+                    intent.release(farmer);
+                    publishWalk(farmer, gameTime);
+                }
+            }
             case TIMED_OUT -> failItem(level, farmer, gameTime, TaskInterruption.TIMEOUT);
             case REPLACED -> {
                 // canStillUse ends the behavior; the item is released in stop.
             }
         }
+    }
+
+    /** Mirrors the ground navigation's own condition for planning a path. */
+    private static boolean canPlanRoute(Villager farmer) {
+        return farmer.onGround() || farmer.isInWater() || farmer.isInLava() || farmer.isPassenger();
     }
 
     private void retryRoute(ServerLevel level, Villager farmer, long gameTime) {
@@ -324,14 +342,25 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
         pickNext(level, farmer, gameTime);
     }
 
-    /** Takes the next item of the leased cell, or ends the behavior when there is none. */
+    /**
+     * Takes the next item of the leased cell, moving on to another cell when this one has none
+     * left, or ends the behavior when the village has no work for this farmer. Ending between
+     * cells would hand the farmer back to vanilla, which walks it to its job site.
+     */
     private void pickNext(ServerLevel level, Villager farmer, long gameTime) {
-        if (village == null || !selectAndClaim(level, farmer, gameTime)) {
+        if (village == null || !(selectAndClaim(level, farmer, gameTime)
+                || leaseNextCell(level, farmer, gameTime))) {
             item = null;
             claim = null;
             return;
         }
         publishWalk(farmer, gameTime);
+    }
+
+    private boolean leaseNextCell(ServerLevel level, Villager farmer, long gameTime) {
+        village.releaseFarmerLeases(farmer.getUUID());
+        return village.ensureFarmerWorkLease(level, farmer, gameTime)
+                && selectAndClaim(level, farmer, gameTime);
     }
 
     // ------------------------------------------------------------------ item selection and claims
@@ -400,7 +429,8 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
                 }
                 yield village.getMatureCropWorkQueue().contains(pos);
             }
-            case FARMLAND_REPAIR -> village.getRepairQueue().contains(pos);
+            case FARMLAND_REPAIR -> village.getRepairQueue().contains(pos)
+                    && !village.farmWork().refreshRepairCover(level, pos);
             case ATTACHED_PUMPKIN -> {
                 // A pumpkin removed or detached since it was queued is dropped by the validation.
                 village.farmWork().validateAttachedPumpkinWork(level, pos);

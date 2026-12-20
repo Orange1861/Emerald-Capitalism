@@ -221,7 +221,14 @@
         "farmlandgametests.farmercannotprocessrepairworkfromanothervillage",
         "farmlandgametests.nonfarmercannotprocessexistingfarmerrepairwork",
         "farmlandgametests.farmeroutsidetrackedvillagecannotuserepairwork",
-        "farmerpumpkingametests.afailedpumpkinisrankedbehinduntriedworkforthatfarmeronly"
+        "farmerpumpkingametests.afailedpumpkinisrankedbehinduntriedworkforthatfarmeronly",
+        "farmerworkbehaviorgametests.farmerworkmovesontothenextcellwithoutstopping",
+        "farmerworkbehaviorgametests.farmerworkholdsanitemwhoserouteendedshort",
+        "farmerworkbehaviorgametests.farmerworkdoesnotfailanitemwhileairborne",
+        "farmerworkbehaviorgametests.coveredfarmlandisnotofferedasrepairwork",
+        "scenariorunnergametests.farmercropscenerunsagainonthesamespot",
+        "scenariorunnergametests.farmerpumpkinscenerunsagainonthesamespot",
+        "scenariorunnergametests.farmermixedworkscenerunsagainonthesamespot"
       ],
       "manualChecks": []
     },
