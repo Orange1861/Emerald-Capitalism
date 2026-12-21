@@ -97,13 +97,17 @@ final class WantedItemScene extends PenScene {
         startsOnRelease("ready", "repaired");
     }
 
-    /** Two-high glass around a four by three floor, starting at {@code corner}. */
+    /**
+     * Three-high glass around a four by three floor, starting at {@code corner}: from the farmer's
+     * composter a villager can get over two.
+     */
     private void wall(BlockPos corner) {
         for (int x = -1; x <= 4; x++) {
             for (int z = -1; z <= 3; z++) {
                 if (x == -1 || x == 4 || z == -1 || z == 3) {
-                    place(corner.offset(x, 0, z), Blocks.GLASS);
-                    place(corner.offset(x, 1, z), Blocks.GLASS);
+                    for (int y = 0; y < 3; y++) {
+                        place(corner.offset(x, y, z), Blocks.GLASS);
+                    }
                 }
             }
         }
