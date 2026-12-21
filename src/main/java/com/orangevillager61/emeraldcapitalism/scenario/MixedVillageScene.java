@@ -256,7 +256,7 @@ public final class MixedVillageScene implements Scenario {
 
     /**
      * Performs one named external event. {@code player} is needed only by {@code trade}, which
-     * makes that player right-click the farmer exactly as Orange would.
+     * makes that player right-click the farmer exactly as OrangeVillager61 would.
      *
      * @return a message for the caller, or null if the action is unknown
      */

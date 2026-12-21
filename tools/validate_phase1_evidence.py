@@ -492,7 +492,7 @@ def render_markdown(evidence: dict[str, Any]) -> str:
         f"- Java: `{evidence.get('javaVersion')}`",
         f"- Baseline: `{evidence.get('baseline')}`",
         f"- Infrastructure gate: **{evidence.get('infrastructureGate')}**",
-        f"- Orange manual verification: **{evidence.get('orangeManualVerification')}**",
+        f"- OrangeVillager61 manual verification: **{evidence.get('orangeManualVerification')}**",
         f"- Full regression gate: **{evidence.get('fullRegressionGate')}**",
         f"- Baseline review: **{evidence.get('baselineReview')}**",
         f"- Static GameTests discovered: `{evidence.get('staticGameTestsDiscovered')}`",

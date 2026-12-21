@@ -6,3 +6,6 @@
 - Dirt path stairs and slabs?
 - Villager current task display
 - Villages own their trees: planted saplings, lumbermill tree farms, and no felling in other villages
+- Why to avoid boats
+- Don't run into a corner
+- Pillagers without weapons are nothing to fear
