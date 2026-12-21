@@ -258,6 +258,12 @@ public final class ScenarioRunnerGameTests {
                 "drained", "harvested", "replanted", "repaired", "pumpkins", "bread", "loose");
     }
 
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_wanted_items", timeoutTicks = 8_000)
+    public static void wantedItemSceneLeavesPickupToVanilla(GameTestHelper helper) {
+        runJobScene(helper, "wanted_items_manual", List.of(new Step("repaired", "drop_farmer"),
+                new Step("farmer", "drop")), "unreachable", "near", "path", "rejected", "full", "farmer");
+    }
+
     @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_begging_reachable", timeoutTicks = 4_000)
     public static void beggingSceneSharesFoodOnce(GameTestHelper helper) {
         runJobScene(helper, "begging_reachable", List.of(), "once", "tried", "transferred");

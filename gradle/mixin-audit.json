@@ -210,7 +210,7 @@
         "movementrequestmanagerregressiongametests.stalepathandfailuredonotblockfreshvanillasinkjourney",
         "movementrequestmanagerregressiongametests.fallbackpathsurvivesvanillacantreachmemory",
         "movementrequestmanagerregressiongametests.cancelaftervanillaconsumedwalktargetclearsfailureforlaterjourney",
-        "movementrequestmanagerregressiongametests.changedrequestdoesnotadoptequalforeignwalktargetandcancelrestoresit"
+        "movementrequestmanagerregressiongametests.changedrequestdoesnotadoptequalforeignwalktargetandcanceldropsit"
       ],
       "target": "net.minecraft.world.entity.ai.behavior.MoveToTargetSink#checkExtraStartConditions, #start, #tryComputePath, and #stop",
       "injectionPoint": "HEAD/RETURN lifecycle hooks plus two PathNavigation#createPath redirects inside tryComputePath",

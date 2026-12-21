@@ -176,7 +176,7 @@ public final class MovementRequestManager {
                 // Stop the old executor before publishing the new generation.
                 // A sink callback already scheduled for this tick is suppressed
                 // only when its captured generation is now stale.
-                cleanupOwnedExecutor(villager, state, true, false);
+                cleanupOwnedExecutor(villager, state, true);
             }
             handoffNavigation(villager, state);
             PerformanceTimingCounters.recordEvent(
@@ -247,7 +247,7 @@ public final class MovementRequestManager {
         state.sinkEpoch = nextSinkEpoch();
         finishRequest(villager, state, handle, reason);
         rememberForeignMemories(villager, state);
-        cleanupOwnedExecutor(villager, state, true, true);
+        cleanupOwnedExecutor(villager, state, true);
         state.activeHandle = null;
         state.activeSpec = null;
         state.unchangedLedgerSubmission = null;
@@ -497,18 +497,10 @@ public final class MovementRequestManager {
                     && (brainPath == state.ownedPath || navigationPath == state.ownedPath));
         }
 
-        // A canceled request restores the displaced vanilla objects. Protect
-        // that exact route from the already-captured sink's delayed stop, but
-        // allow unrelated vanilla sinks to perform their normal cleanup.
-        boolean restoredForeignTarget = currentWalkTarget != null
-                && currentWalkTarget == state.foreignWalkTarget;
-        boolean capturedRetiredTarget = capturedTarget != null
-                && currentWalkTarget == capturedTarget
-                && state.retiredOwnedWalkTargets.contains(capturedTarget);
         // A sink entered through a direct start can miss the target-capture
-        // callback. Its stale epoch is still sufficient to identify delayed
-        // cleanup when the manager has restored the exact foreign target.
-        if (restoredForeignTarget || capturedRetiredTarget) {
+        // callback, so its stale epoch alone identifies the delayed cleanup.
+        if (capturedTarget != null && currentWalkTarget == capturedTarget
+                && state.retiredOwnedWalkTargets.contains(capturedTarget)) {
             return true;
         }
         // Once a manager handoff has captured a foreign snapshot, any
@@ -613,7 +605,7 @@ public final class MovementRequestManager {
             finishRequest(villager, state, handle, MovementRequestTerminationReason.UNLOADED);
         }
         rememberForeignMemories(villager, state);
-        cleanupOwnedExecutor(villager, state, true, true);
+        cleanupOwnedExecutor(villager, state, true);
         state.ledger.clear();
         if (handle != null) {
             MovementDiagnostics.cleanup(villager, handle);
@@ -635,10 +627,7 @@ public final class MovementRequestManager {
                 finishRequest(entry.getKey(), state, handle, reason);
             }
             rememberForeignMemories(entry.getKey(), state);
-            // Shutdown must not reactivate a displaced vanilla route while the
-            // server is tearing down chunks. Ordinary session resets still
-            // restore the foreign executor normally.
-            cleanupOwnedExecutor(entry.getKey(), state, true, reason == null);
+            cleanupOwnedExecutor(entry.getKey(), state, true);
             if (handle != null) {
                 MovementDiagnostics.cleanup(entry.getKey(), handle);
             }
@@ -790,17 +779,11 @@ public final class MovementRequestManager {
 
     /** Stops and erases only executor objects identified as this generation's. */
     private static void cleanupOwnedExecutor(Villager villager, State state) {
-        cleanupOwnedExecutor(villager, state, true, false);
+        cleanupOwnedExecutor(villager, state, true);
     }
 
     private static void cleanupOwnedExecutor(Villager villager, State state,
                                              boolean stopNavigation) {
-        cleanupOwnedExecutor(villager, state, stopNavigation, false);
-    }
-
-    private static void cleanupOwnedExecutor(Villager villager, State state,
-                                             boolean stopNavigation,
-                                             boolean restoreForeignMemories) {
         Path currentNavigationPath = villager.getNavigation().getPath();
         if (stopNavigation && state.ownedPath != null
                 && currentNavigationPath == state.ownedPath) {
@@ -845,27 +828,17 @@ public final class MovementRequestManager {
             villager.getBrain().eraseMemory(MemoryModuleType.LOOK_TARGET);
         }
         state.clearExecutorOwnership();
-        if (restoreForeignMemories) {
-            restoreForeignMemories(villager, state);
-        }
+        restoreForeignFailure(villager, state);
         snapshotMemoryState(villager, state);
     }
 
     private static void handoffNavigation(Villager villager, State state) {
         Path navigationPath = villager.getNavigation().getPath();
         boolean liveNavigation = navigationPath != null && !navigationPath.isDone();
-        if (liveNavigation && navigationPath != state.ownedPath) {
-            state.foreignNavigationPath = navigationPath;
-            WalkTarget foreignTarget = state.foreignWalkTarget;
-            state.foreignNavigationSpeed = foreignTarget == null
-                    ? 1.0D : foreignTarget.getSpeedModifier();
-        }
         if (liveNavigation) {
             villager.getNavigation().stop();
         }
-        // MoveToTargetSink requires PATH to be absent before it plans. Preserve
-        // the exact displaced object for cancellation, while invalidating only
-        // the route whose ownership was explicitly handed to this request.
+        // MoveToTargetSink requires PATH to be absent before it plans.
         if (villager.getBrain().hasMemoryValue(MemoryModuleType.PATH)) {
             villager.getBrain().eraseMemory(MemoryModuleType.PATH);
         }
@@ -873,75 +846,30 @@ public final class MovementRequestManager {
         state.lastObservedPath = null;
     }
 
+    /**
+     * Tracks the newest failure stamp another writer recorded. Routes are never snapshotted: a
+     * walk target, path, or look target displaced by a request is obsolete intent, and putting it
+     * back afterwards would hold off vanilla behaviors such as wanted-item pickup.
+     */
     private static void rememberForeignMemories(Villager villager, State state) {
-        WalkTarget walkTarget = villager.getBrain()
-                .getMemory(MemoryModuleType.WALK_TARGET).orElse(null);
-        Path path = villager.getBrain().getMemory(MemoryModuleType.PATH).orElse(null);
-        PositionTracker lookTarget = villager.getBrain()
-                .getMemory(MemoryModuleType.LOOK_TARGET).orElse(null);
         Long failure = villager.getBrain()
                 .getMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE).orElse(null);
-
-        // Published Brain intents belong to their behavior and are never restored by this manager.
-        if (BrainMovementIntent.isPublishedIntent(walkTarget)) {
-            walkTarget = null;
-        }
-        if (BrainMovementIntent.isPublishedIntent(lookTarget)) {
-            lookTarget = null;
-        }
-
         if (!state.foreignSnapshotInitialized) {
-            state.foreignWalkTarget = walkTarget;
-            state.foreignPath = path;
-            state.foreignLookTarget = lookTarget;
             state.foreignFailureTime = failure;
             state.foreignSnapshotInitialized = true;
             return;
-        }
-        if (walkTarget != null && walkTarget != state.ownedWalkTarget) {
-            state.foreignWalkTarget = walkTarget;
-        }
-        if (path != null && path != state.ownedPath) {
-            state.foreignPath = path;
-        }
-        if (lookTarget != null && lookTarget != state.ownedLookTarget) {
-            state.foreignLookTarget = lookTarget;
         }
         if (failure != null && !failure.equals(state.ownedCantReachWalkTargetSince)) {
             state.foreignFailureTime = failure;
         }
     }
 
-    private static void restoreForeignMemories(Villager villager, State state) {
-        if (!state.foreignSnapshotInitialized) {
-            return;
-        }
-        if (!villager.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET)
-                && state.foreignWalkTarget != null) {
-            villager.getBrain().setMemory(MemoryModuleType.WALK_TARGET, state.foreignWalkTarget);
-        }
-        boolean hasSemanticRoute = state.foreignWalkTarget != null;
-        if (!hasSemanticRoute
-                && !villager.getBrain().hasMemoryValue(MemoryModuleType.PATH)
-                && state.foreignPath != null) {
-            villager.getBrain().setMemory(MemoryModuleType.PATH, state.foreignPath);
-        }
-        if (!villager.getBrain().hasMemoryValue(MemoryModuleType.LOOK_TARGET)
-                && state.foreignLookTarget != null) {
-            villager.getBrain().setMemory(MemoryModuleType.LOOK_TARGET, state.foreignLookTarget);
-        }
-        if (!villager.getBrain().hasMemoryValue(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE)
+    private static void restoreForeignFailure(Villager villager, State state) {
+        if (state.foreignSnapshotInitialized
+                && !villager.getBrain().hasMemoryValue(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE)
                 && state.foreignFailureTime != null) {
             villager.getBrain().setMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE,
                     state.foreignFailureTime);
-        }
-        Path navigationPath = state.foreignNavigationPath;
-        Path currentNavigationPath = villager.getNavigation().getPath();
-        if (!hasSemanticRoute && navigationPath != null && !navigationPath.isDone()
-                && (currentNavigationPath == null || currentNavigationPath.isDone())) {
-            // Target-backed routes are replanned by the vanilla sink instead
-            // of restoring a mutable Path object that may have become stale.
-            villager.getNavigation().moveTo(navigationPath, state.foreignNavigationSpeed);
         }
     }
 
@@ -1073,15 +1001,6 @@ public final class MovementRequestManager {
         private boolean memorySnapshotInitialized;
         private boolean foreignSnapshotInitialized;
         @Nullable
-        private WalkTarget foreignWalkTarget;
-        @Nullable
-        private Path foreignPath;
-        @Nullable
-        private Path foreignNavigationPath;
-        private double foreignNavigationSpeed = 1.0D;
-        @Nullable
-        private PositionTracker foreignLookTarget;
-        @Nullable
         private Long foreignFailureTime;
         private long sinkEpoch;
         private final Set<WalkTarget> retiredOwnedWalkTargets =
@@ -1103,11 +1022,6 @@ public final class MovementRequestManager {
 
         private void clearForeignSnapshot() {
             foreignSnapshotInitialized = false;
-            foreignWalkTarget = null;
-            foreignPath = null;
-            foreignNavigationPath = null;
-            foreignNavigationSpeed = 1.0D;
-            foreignLookTarget = null;
             foreignFailureTime = null;
         }
     }

@@ -61,6 +61,7 @@ public final class ScenarioRunner {
                 new BeggingScene(BeggingScene.REACHABLE_ID, level, origin));
         builders.put(BeggingScene.UNREACHABLE_ID, (level, origin) ->
                 new BeggingScene(BeggingScene.UNREACHABLE_ID, level, origin));
+        builders.put(WantedItemScene.ID, WantedItemScene::new);
         return builders;
     }
 
