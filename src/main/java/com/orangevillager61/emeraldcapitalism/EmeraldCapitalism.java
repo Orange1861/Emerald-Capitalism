@@ -114,6 +114,8 @@ public class EmeraldCapitalism {
         LOGGER.info("[ECAP][Performance] {}", PerformanceTimingCounters.formatSnapshot());
         PerformanceTimingCounters.formatPathTasks()
                 .forEach(line -> LOGGER.info("[ECAP][Performance][PathTask] {}", line));
+        PerformanceTimingCounters.formatPathDestinations(20)
+                .forEach(line -> LOGGER.info("[ECAP][Performance][PathDestination] {}", line));
     }
 
     /** The production shutdown boundary, exposed for an integration lifecycle check. */

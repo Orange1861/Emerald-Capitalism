@@ -1,5 +1,7 @@
 package com.orangevillager61.emeraldcapitalism.mixin;
 
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.ai.behavior.EntityTracker;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestManager;
 import com.orangevillager61.emeraldcapitalism.util.PerformanceTimingCounters;
 import net.minecraft.core.BlockPos;
@@ -36,6 +38,10 @@ public abstract class MoveToTargetSinkMixin {
 
     @Unique
     private boolean emeraldCapitalism$fallbackPathCreated;
+
+    @Unique
+    @Nullable
+    private String emeraldCapitalism$pathTask;
 
     @Unique
     @Nullable
@@ -77,6 +83,7 @@ public abstract class MoveToTargetSinkMixin {
                                                         CallbackInfoReturnable<Boolean> callback) {
         emeraldCapitalism$requestedDestinationPath = null;
         emeraldCapitalism$fallbackPathCreated = false;
+        emeraldCapitalism$pathTask = null;
     }
 
     @Redirect(method = "tryComputePath", at = @At(value = "INVOKE", target =
@@ -86,7 +93,7 @@ public abstract class MoveToTargetSinkMixin {
             Mob mob, WalkTarget target, long gameTime) {
         Path path = PerformanceTimingCounters.measurePathPlan(
                 PerformanceTimingCounters.Operation.MOVEMENT_VANILLA_PATH_PLAN_ATTEMPT,
-                () -> MovementRequestManager.pathTaskOf(mob, target),
+                () -> emeraldCapitalism$namePathTask(mob, target),
                 () -> navigation.createPath(destination, accuracy));
         emeraldCapitalism$requestedDestinationPath = path;
         return path;
@@ -112,10 +119,44 @@ public abstract class MoveToTargetSinkMixin {
                 || emeraldCapitalism$fallbackPathCreated;
         boolean destinationReachable = emeraldCapitalism$requestedDestinationPath != null
                 && emeraldCapitalism$requestedDestinationPath.canReach();
+        if (emeraldCapitalism$pathTask != null && PerformanceTimingCounters.isDetailedTimingEnabled()
+                && emeraldCapitalism$pathTask.startsWith("vanilla/unclaimed:")) {
+            emeraldCapitalism$recordUnclaimedDestination(
+                    emeraldCapitalism$pathTask, mob, target, destinationReachable, pathCreated);
+        }
         MovementRequestManager.observeVanillaPathPlan(
                 mob, target, gameTime, pathCreated,
                 emeraldCapitalism$requestedDestinationPath != null,
                 destinationReachable, path);
+    }
+
+    @Unique
+    private String emeraldCapitalism$namePathTask(Mob mob, WalkTarget target) {
+        emeraldCapitalism$pathTask = MovementRequestManager.pathTaskOf(mob, target);
+        return emeraldCapitalism$pathTask;
+    }
+
+    /** Destinations nothing claimed, so the run can show who keeps planning and toward what. */
+    @Unique
+    private static void emeraldCapitalism$recordUnclaimedDestination(
+            String task, Mob mob, WalkTarget target, boolean reached, boolean pathCreated) {
+        BlockPos position = target.getTarget().currentBlockPosition();
+        String kind;
+        if (target.getTarget() instanceof EntityTracker tracker) {
+            kind = "entity:" + BuiltInRegistries.ENTITY_TYPE.getKey(tracker.getEntity().getType());
+        } else if (mob.level().isLoaded(position)) {
+            kind = "block:" + BuiltInRegistries.BLOCK.getKey(mob.level().getBlockState(position).getBlock());
+        } else {
+            kind = "unloaded";
+        }
+        PerformanceTimingCounters.recordPathDestination(
+                task + " to " + position.toShortString() + " " + kind
+                        + " closeEnough=" + target.getCloseEnoughDist()
+                        + " speed=" + target.getSpeedModifier(),
+                mob.getUUID(),
+                reached ? PerformanceTimingCounters.PathOutcome.REACHED
+                        : pathCreated ? PerformanceTimingCounters.PathOutcome.PARTIAL
+                        : PerformanceTimingCounters.PathOutcome.NONE);
     }
 
     @Inject(method = "stop", at = @At("HEAD"), cancellable = true)

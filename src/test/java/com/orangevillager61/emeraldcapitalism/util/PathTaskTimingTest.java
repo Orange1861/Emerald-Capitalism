@@ -74,6 +74,27 @@ class PathTaskTimingTest {
         assertEquals("canUse", PerformanceTimingCounters.sourceMethodName("canUse"));
     }
 
+    @Test
+    void destinationsAreListedMostPlannedFirstWithOutcomesAndWalkers() {
+        boolean previous = PerformanceTimingCounters.isDetailedTimingEnabled();
+        PerformanceTimingCounters.setDetailedTimingEnabled(true);
+        try {
+            PerformanceTimingCounters.recordPathDestination("rare", "a",
+                    PerformanceTimingCounters.PathOutcome.REACHED);
+            PerformanceTimingCounters.recordPathDestination("often", "a",
+                    PerformanceTimingCounters.PathOutcome.PARTIAL);
+            PerformanceTimingCounters.recordPathDestination("often", "a",
+                    PerformanceTimingCounters.PathOutcome.PARTIAL);
+            PerformanceTimingCounters.recordPathDestination("often", "b",
+                    PerformanceTimingCounters.PathOutcome.NONE);
+        } finally {
+            PerformanceTimingCounters.setDetailedTimingEnabled(previous);
+        }
+
+        assertEquals(List.of("often{attempts=3,reached=0,partial=2,none=1,walkers=2}"),
+                PerformanceTimingCounters.formatPathDestinations(1));
+    }
+
     private static void plan(String task) {
         PerformanceTimingCounters.measurePathPlan(OPERATION, () -> task, () -> 1);
     }

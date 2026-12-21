@@ -101,6 +101,14 @@ public final class PerformanceTimingCounters {
     static final int MAX_PATH_TASKS = 64;
     static final String OTHER_PATH_TASKS = "other";
 
+    /** Bounds the remembered path destinations, and the walkers counted for each. */
+    static final int MAX_PATH_DESTINATIONS = 256;
+    private static final int MAX_WALKERS_PER_DESTINATION = 64;
+    static final String OTHER_PATH_DESTINATIONS = "other";
+
+    public enum PathOutcome { REACHED, PARTIAL, NONE }
+
+    private static final Map<String, Destination> PATH_DESTINATIONS = new ConcurrentHashMap<>();
     private static final Map<Operation, Counter> COUNTERS = new EnumMap<>(Operation.class);
     private static final Map<String, Counter> PATH_TASKS = new ConcurrentHashMap<>();
     private static final AtomicInteger EVENT_COUNTING_SCOPES = new AtomicInteger();
@@ -161,6 +169,37 @@ public final class PerformanceTimingCounters {
         }
         String key = PATH_TASKS.size() < MAX_PATH_TASKS ? task : OTHER_PATH_TASKS;
         return PATH_TASKS.computeIfAbsent(key, ignored -> new Counter());
+    }
+
+    /**
+     * Counts one path attempt toward a destination, so a run shows which destinations are planned
+     * for again and again and whether paths ever reach them. Only kept while detailed timing is on.
+     *
+     * @param destination names the asking task and where it wants to go
+     * @param walker identifies who asked
+     */
+    public static void recordPathDestination(String destination, Object walker, PathOutcome outcome) {
+        if (!detailedTimingEnabled) {
+            return;
+        }
+        Destination counter = PATH_DESTINATIONS.get(destination);
+        if (counter == null) {
+            String key = PATH_DESTINATIONS.size() < MAX_PATH_DESTINATIONS
+                    ? destination : OTHER_PATH_DESTINATIONS;
+            counter = PATH_DESTINATIONS.computeIfAbsent(key, ignored -> new Destination());
+        }
+        counter.record(walker, outcome);
+    }
+
+    /** One line per destination, the most often planned first. */
+    public static List<String> formatPathDestinations(int limit) {
+        return PATH_DESTINATIONS.entrySet().stream()
+                .sorted(Comparator.<Map.Entry<String, Destination>>comparingLong(
+                                entry -> entry.getValue().attempts()).reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .limit(limit)
+                .map(entry -> entry.getKey() + entry.getValue().format())
+                .toList();
     }
 
     /** "Class.method" of the nearest caller outside this class and {@code helper}. */
@@ -288,6 +327,7 @@ public final class PerformanceTimingCounters {
     public static void clear() {
         COUNTERS.values().forEach(Counter::clear);
         PATH_TASKS.clear();
+        PATH_DESTINATIONS.clear();
     }
 
     /** Records a bounded state transition that has no useful duration. */
@@ -299,6 +339,29 @@ public final class PerformanceTimingCounters {
 
     private static void record(Operation operation, long elapsedNanos) {
         COUNTERS.get(operation).record(Math.max(0L, elapsedNanos));
+    }
+
+    private static final class Destination {
+        private final long[] outcomes = new long[PathOutcome.values().length];
+        private final java.util.Set<Object> walkers = new java.util.HashSet<>();
+
+        private synchronized void record(Object walker, PathOutcome outcome) {
+            outcomes[outcome.ordinal()]++;
+            if (walkers.size() < MAX_WALKERS_PER_DESTINATION) {
+                walkers.add(walker);
+            }
+        }
+
+        private synchronized long attempts() {
+            return java.util.Arrays.stream(outcomes).sum();
+        }
+
+        private synchronized String format() {
+            return String.format(Locale.ROOT, "{attempts=%d,reached=%d,partial=%d,none=%d,walkers=%d}",
+                    attempts(), outcomes[PathOutcome.REACHED.ordinal()],
+                    outcomes[PathOutcome.PARTIAL.ordinal()], outcomes[PathOutcome.NONE.ordinal()],
+                    walkers.size());
+        }
     }
 
     private static final class Counter {
