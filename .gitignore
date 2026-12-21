@@ -34,9 +34,8 @@ crash-reports/
 *.log.*
 hs_err_pid*
 
-# Local planning and QA records
-/docs/plans/
-/docs/qa/navigation/
+# Planning, QA and other non-lore docs: kept on disk, never published
+/docs/private/
 /logs/
 versions/*/crash-reports/
 versions/*/logs/
