@@ -22,6 +22,10 @@ tasks.named('wrapper', Wrapper).configure {
     distributionType = Wrapper.DistributionType.BIN
 }
 
+// Captured at configuration time: a closure that calls the Project's file() at execution time
+// is rejected by the configuration cache.
+final File projectRootDir = projectDir
+
 def readPortingJson = { File path ->
     if (!path.isFile()) {
         throw new GradleException("Required porting manifest is missing: ${path}")
@@ -29,8 +33,17 @@ def readPortingJson = { File path ->
     new JsonSlurper().parse(path) as Map
 }
 
+// Plain file walk; fileTree() cannot be called from a task action under the configuration cache.
+def filesUnder = { File root, Closure<Boolean> accept ->
+    List<File> found = []
+    if (root.isDirectory()) {
+        root.eachFileRecurse(groovy.io.FileType.FILES) { File f -> if (accept(f)) found.add(f) }
+    }
+    found
+}
+
 def relativePath = { File path ->
-    file('.').toPath().relativize(path.toPath()).toString().replace('\\', '/')
+    new File(projectRootDir, '.').toPath().relativize(path.toPath()).toString().replace('\\', '/')
 }
 
 def discoverGameTests = { File sourceRoot ->
@@ -61,17 +74,17 @@ tasks.register('verifySharedSourceLayout') {
     description = 'Enforces one shared source tree and allowlisted version-only overrides.'
 
     doLast {
-        File sharedJava = file('src/main/java')
-        File sharedResources = file('src/main/resources')
+        File sharedJava = new File(projectRootDir, 'src/main/java')
+        File sharedResources = new File(projectRootDir, 'src/main/resources')
         if (!sharedJava.isDirectory() || !sharedResources.isDirectory()) {
             throw new GradleException('The shared src/main/java and src/main/resources trees are required')
         }
 
-        Map manifest = readPortingJson(file('gradle/porting-overrides.json'))
+        Map manifest = readPortingJson(new File(projectRootDir, 'gradle/porting-overrides.json'))
         if (manifest.schemaVersion != 1 || manifest.sharedSource != 'src') {
             throw new GradleException('gradle/porting-overrides.json does not describe the shared src/ layout')
         }
-        File versionsRoot = file('versions')
+        File versionsRoot = new File(projectRootDir, 'versions')
         Set<String> targets = versionsRoot.listFiles()
                 .findAll { it.isDirectory() }
                 .collect { it.name }
@@ -118,8 +131,8 @@ tasks.register('verifySharedSourceLayout') {
             throw new GradleException('Shared source layout validation failed:\n' + errors.join('\n'))
         }
 
-        int sharedJavaCount = fileTree(sharedJava).matching { include '**/*.java' }.files.size()
-        int sharedResourceCount = fileTree(sharedResources).files.size()
+        int sharedJavaCount = filesUnder(sharedJava) { it.name.endsWith('.java') }.size()
+        int sharedResourceCount = filesUnder(sharedResources) { true }.size()
         logger.lifecycle("Verified shared source layout: ${sharedJavaCount} Java files and ${sharedResourceCount} resources are single-source; no target copies are present.")
     }
 }
@@ -129,7 +142,7 @@ tasks.register('verifyClientSmokeManifest') {
     description = 'Checks that every custom renderer, renderer layer, and screen has a manual smoke entry.'
 
     doLast {
-        Map manifest = readPortingJson(file('gradle/client-smoke.json'))
+        Map manifest = readPortingJson(new File(projectRootDir, 'gradle/client-smoke.json'))
         if (manifest.schemaVersion != 1) {
             throw new GradleException('gradle/client-smoke.json must use schemaVersion 1')
         }
@@ -142,7 +155,7 @@ tasks.register('verifyClientSmokeManifest') {
             if (!id || !ids.add(id)) {
                 errors.add("duplicate or empty client smoke id: ${id}")
             }
-            if (!path || !file(path).isFile()) {
+            if (!path || !new File(projectRootDir, path).isFile()) {
                 errors.add("client smoke entry ${id} points to missing file ${path}")
             }
             if (!((entry.checks as String)?.trim())) {
@@ -151,11 +164,11 @@ tasks.register('verifyClientSmokeManifest') {
         }
 
         Set<String> listedRendererPaths = (manifest.renderers ?: []).collect { it.path as String } as Set<String>
-        Set<String> actualRendererPaths = fileTree('src/main/java/com/orangevillager61/emeraldcapitalism/client/renderer')
-                .matching { include '**/*.java' }.files.collect { relativePath(it) } as Set<String>
+        Set<String> actualRendererPaths = filesUnder(new File(projectRootDir, 'src/main/java/com/orangevillager61/emeraldcapitalism/client/renderer')) { it.name.endsWith('.java') }
+                .collect { relativePath(it) } as Set<String>
         Set<String> listedScreenPaths = (manifest.screens ?: []).collect { it.path as String } as Set<String>
-        Set<String> actualScreenPaths = fileTree('src/main/java/com/orangevillager61/emeraldcapitalism/client/screen')
-                .matching { include '**/*.java' }.files.collect { relativePath(it) } as Set<String>
+        Set<String> actualScreenPaths = filesUnder(new File(projectRootDir, 'src/main/java/com/orangevillager61/emeraldcapitalism/client/screen')) { it.name.endsWith('.java') }
+                .collect { relativePath(it) } as Set<String>
         Set<String> missing = new TreeSet<>()
         missing.addAll(actualRendererPaths - listedRendererPaths)
         missing.addAll(actualScreenPaths - listedScreenPaths)
@@ -175,7 +188,7 @@ tasks.register('verifyRegressionCoverage') {
     description = 'Validates the focused unit, GameTest, and manual regression coverage manifest.'
 
     doLast {
-        Map manifest = readPortingJson(file('gradle/regression-coverage.json'))
+        Map manifest = readPortingJson(new File(projectRootDir, 'gradle/regression-coverage.json'))
         if (manifest.schemaVersion != 1) {
             throw new GradleException('gradle/regression-coverage.json must use schemaVersion 1')
         }
@@ -186,9 +199,9 @@ tasks.register('verifyRegressionCoverage') {
                 'persistence-entities', 'networking-and-menus', 'villager-gameplay',
                 'client-presentation'
         ] as Set<String>
-        Set<String> discovered = discoverGameTests(file('src/main/java'))
+        Set<String> discovered = discoverGameTests(new File(projectRootDir, 'src/main/java'))
         Set<String> smokeIds = [] as Set<String>
-        Map smoke = readPortingJson(file('gradle/client-smoke.json'))
+        Map smoke = readPortingJson(new File(projectRootDir, 'gradle/client-smoke.json'))
         ((smoke.renderers ?: []) + (smoke.screens ?: []) + (smoke.checks ?: [])).each {
             smokeIds.add('client-smoke.' + it.id.toString())
         }
@@ -202,7 +215,7 @@ tasks.register('verifyRegressionCoverage') {
                 errors.add("${id} has no boundary description")
             }
             ((entry.unitTests ?: []) as List<String>).each { String path ->
-                if (!file(path).isFile()) {
+                if (!new File(projectRootDir, path).isFile()) {
                     errors.add("${id} references missing unit test ${path}")
                 }
             }
@@ -244,7 +257,7 @@ tasks.register('verifyNavigationArchitecture') {
     dependsOn 'verifyNavigationScannerTests'
 
     doLast {
-        Map manifest = readPortingJson(file('gradle/navigation-architecture.json'))
+        Map manifest = readPortingJson(new File(projectRootDir, 'gradle/navigation-architecture.json'))
         List<String> errors = []
         def asList = { Object value -> value instanceof Collection ? value as List : [] }
         def text = { Object value -> value == null ? '' : value.toString().trim() }
@@ -307,7 +320,7 @@ tasks.register('verifyNavigationArchitecture') {
             if (!(entry.migrationPhase instanceof Number) || !validPhases.contains(entry.migrationPhase as Integer)) errors.add("${id}.migrationPhase must be a valid Phase 8-22 number")
             requireList("${id}.sourcePaths", entry.sourcePaths)
             asList(entry.sourcePaths).each { String sourcePath ->
-                if (!file(sourcePath).isFile()) errors.add("frozen decision ${id} references missing source ${sourcePath}")
+                if (!new File(projectRootDir, sourcePath).isFile()) errors.add("frozen decision ${id} references missing source ${sourcePath}")
             }
         }
         Map<String, List<String>> requiredFrozenDecisions = [
@@ -340,7 +353,7 @@ tasks.register('verifyNavigationArchitecture') {
             if (!id || !allIds.add(id)) errors.add("duplicate or empty ${category} id: ${id}")
             paths(entry).each { String sourcePath ->
                 inventorySources.add(sourcePath)
-                if (!file(sourcePath).isFile()) errors.add("${category} ${id} references missing source ${sourcePath}")
+                if (!new File(projectRootDir, sourcePath).isFile()) errors.add("${category} ${id} references missing source ${sourcePath}")
             }
         }
         def phase = { String label, Object value ->
@@ -431,7 +444,7 @@ tasks.register('verifyNavigationArchitecture') {
             List<String> entries = asList(allowlists[key]).collect { it.toString().replace('\\', '/') }
             if (entries.isEmpty()) errors.add("allowlists.${key} must not be empty")
             entries.each { String sourcePath ->
-                if (!file(sourcePath).isFile()) errors.add("allowlists.${key} references missing source ${sourcePath}")
+                if (!new File(projectRootDir, sourcePath).isFile()) errors.add("allowlists.${key} references missing source ${sourcePath}")
             }
         }
         List<Map> ownership = asList(manifest.sourceOwnership) as List<Map>
@@ -439,7 +452,7 @@ tasks.register('verifyNavigationArchitecture') {
         ownership.each { Map entry ->
             String sourcePath = text(entry.path).replace('\\', '/')
             if (!sourcePath || !ownedPaths.add(sourcePath)) errors.add("duplicate or empty source ownership entry: ${sourcePath}")
-            if (!file(sourcePath).isFile()) errors.add("sourceOwnership references missing source ${sourcePath}")
+            if (!new File(projectRootDir, sourcePath).isFile()) errors.add("sourceOwnership references missing source ${sourcePath}")
             requireText("sourceOwnership ${sourcePath}.ownerId", entry.ownerId)
         }
         errors.addAll(NavigationArchitectureScanner.validateOwnerReferences(
@@ -458,7 +471,7 @@ tasks.register('verifyNavigationArchitecture') {
             String key = "${sourcePath}|${referenceName}"
             if (!id || !allIds.add(id)) errors.add("duplicate or empty transitional reference id: ${id}")
             if (!transitionalReferenceKeys.add(key)) errors.add("duplicate transitional reference inventory entry: ${key}")
-            if (!file(sourcePath).isFile()) errors.add("transitional reference inventory references missing source ${sourcePath}")
+            if (!new File(projectRootDir, sourcePath).isFile()) errors.add("transitional reference inventory references missing source ${sourcePath}")
             if (!(referenceName in ['MovementRequestManager', 'VillagerMovementRequestBinding'])) errors.add("${id}.referenceName must name a transitional movement type")
             ['ownerId', 'referenceCategory', 'legacyPathToRemove', 'notes'].each { String field -> requireText("${id}.${field}", entry[field]) }
             if (!canonicalOwnerIds.contains(text(entry.ownerId))) errors.add("${id}.ownerId is not an inventoried owner")
@@ -470,7 +483,7 @@ tasks.register('verifyNavigationArchitecture') {
         Set<String> callerPaths = (asList(manifest.transitionalMovementCallers) as List<Map>).collectMany { Map entry -> paths(entry) } as Set<String>
         if (!implementationPaths.intersect(callerPaths).isEmpty()) errors.add('MovementRequestManager and VillagerMovementRequestBinding implementation files must be inventoried separately from transitional callers')
 
-        Set<String> productionSources = fileTree('src/main/java').matching { include '**/*.java' }.files
+        Set<String> productionSources = filesUnder(new File(projectRootDir, 'src/main/java')) { it.name.endsWith('.java') }
                 .collect { relativePath(it).replace('\\', '/') }
                 .findAll { String path -> !path.contains('/test/') && !path.endsWith('GameTests.java') } as Set<String>
         Set<String> exceptionSources = (asList(manifest.nonVillagerExceptions) as List<Map>).collectMany { paths(it) } as Set<String>
@@ -500,7 +513,7 @@ tasks.register('verifyNavigationArchitecture') {
             String key = sourcePath
             if (!id || !allIds.add(id)) errors.add("duplicate or empty direct navigation reference id: ${id}")
             if (!directReferenceKeys.add(key)) errors.add("duplicate direct navigation reference inventory entry: ${key}")
-            if (!file(sourcePath).isFile()) errors.add("direct navigation reference inventory references missing source ${sourcePath}")
+            if (!new File(projectRootDir, sourcePath).isFile()) errors.add("direct navigation reference inventory references missing source ${sourcePath}")
             ['ownerId', 'referenceCategory', 'legacyPathToRemove'].each { String field -> requireText("${id}.${field}", entry[field]) }
             if (!canonicalOwnerIds.contains(text(entry.ownerId))) errors.add("${id}.ownerId is not an inventoried owner")
             Map expectedOperations = (entry.expectedOperations ?: [:]) as Map
@@ -516,7 +529,7 @@ tasks.register('verifyNavigationArchitecture') {
             String sourcePath = text(entry.sourcePath).replace('\\', '/')
             if (!id || !allIds.add(id)) errors.add("duplicate or empty GoalSelector reference id: ${id}")
             if (!goalReferencePaths.add(sourcePath)) errors.add("duplicate GoalSelector reference inventory entry: ${sourcePath}")
-            if (!file(sourcePath).isFile()) errors.add("GoalSelector reference inventory references missing source ${sourcePath}")
+            if (!new File(projectRootDir, sourcePath).isFile()) errors.add("GoalSelector reference inventory references missing source ${sourcePath}")
             ['ownerId', 'referenceCategory', 'legacyPathToRemove'].each { String field -> requireText("${id}.${field}", entry[field]) }
             if (!canonicalOwnerIds.contains(text(entry.ownerId))) errors.add("${id}.ownerId is not an inventoried owner")
             if (!(entry.expectedOccurrences instanceof Number) || (entry.expectedOccurrences as Integer) < 1) errors.add("${id}.expectedOccurrences must be a positive number")
@@ -532,19 +545,19 @@ tasks.register('verifyNavigationArchitecture') {
         ]
         productionSources.each { String sourcePath ->
             errors.addAll(NavigationArchitectureScanner.validateSource(
-                    sourcePath, file(sourcePath).getText('UTF-8'), scannerOptions))
+                    sourcePath, new File(projectRootDir, sourcePath).getText('UTF-8'), scannerOptions))
         }
         Map sessionCleanup = manifest.sessionCleanup as Map
         String sessionCleanupOwner = text(sessionCleanup?.owner)
         List<String> sessionReleaseCalls = asList(sessionCleanup?.releaseCalls).collect { it.toString() }
-        if (!file(sessionCleanupOwner).isFile()) errors.add("sessionCleanup.owner references a missing source: ${sessionCleanupOwner}")
+        if (!new File(projectRootDir, sessionCleanupOwner).isFile()) errors.add("sessionCleanup.owner references a missing source: ${sessionCleanupOwner}")
         if (sessionReleaseCalls.isEmpty()) errors.add('sessionCleanup.releaseCalls must not be empty')
         productionSources.each { String sourcePath ->
             errors.addAll(NavigationArchitectureScanner.validateSessionCleanupCalls(
-                    sourcePath, file(sourcePath).getText('UTF-8'), sessionCleanupOwner, sessionReleaseCalls))
+                    sourcePath, new File(projectRootDir, sourcePath).getText('UTF-8'), sessionCleanupOwner, sessionReleaseCalls))
         }
         def gitOutput = { List<String> args ->
-            Process process = (['git'] + args).execute(null, project.projectDir)
+            Process process = (['git'] + args).execute(null, projectRootDir)
             String output = process.text
             if (process.waitFor() != 0) throw new GradleException("git ${args.join(' ')} failed: ${output}")
             output.trim()
@@ -553,7 +566,7 @@ tasks.register('verifyNavigationArchitecture') {
         String gitStatusOutput = gitOutput(['status', '--porcelain'])
         String dirtyStatus = gitStatusOutput ? 'dirty' : 'clean'
 
-        File report = file('build/reports/phase2/navigation-ownership.md')
+        File report = new File(projectRootDir, 'build/reports/phase2/navigation-ownership.md')
         report.parentFile.mkdirs()
         def markdownCell = { Object value ->
             Object rendered = value instanceof Collection ? value.collect { it.toString() }.join('; ') : value
