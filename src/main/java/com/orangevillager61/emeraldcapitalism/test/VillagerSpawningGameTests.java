@@ -3,6 +3,7 @@ package com.orangevillager61.emeraldcapitalism.test;
 import com.orangevillager61.emeraldcapitalism.attachments.EmeraldCapitalismAttachments;
 import com.orangevillager61.emeraldcapitalism.attachments.VillagerStatsAttachment;
 import com.orangevillager61.emeraldcapitalism.event.VillagerSpawnEvents;
+import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -58,7 +59,7 @@ public final class VillagerSpawningGameTests {
         // Keep this fixture away from neighboring GameTest structures: the
         // join fallback searches 32 blocks for orphan babies.
         BlockPos localOrigin = new BlockPos(64, 1, 1);
-        installTestVillage(helper, localOrigin);
+        VillageRecord village = installTestVillage(helper, localOrigin);
 
         Player player = helper.makeMockPlayer(GameType.SURVIVAL);
         Villager parent = com.orangevillager61.emeraldcapitalism.util.EntityCreation.create(
@@ -110,12 +111,13 @@ public final class VillagerSpawningGameTests {
                 "repeated spawn-egg parent assignment changed the parent UUID");
         helper.assertValueEqual(childStats.getParent1Name(), parentName,
                 "repeated spawn-egg parent assignment changed the parent name");
+        VillageRegistryData.get(helper.getLevel()).removeScenarioVillage(village.getVillageId());
         helper.succeed();
     }
 
     @GameTest(template = "empty_3x3x3")
     public static void failedAndNonVillagerSpawnEggPathsDoNothing(GameTestHelper helper) {
-        installTestVillage(helper, new BlockPos(64, 1, 1));
+        VillageRecord village = installTestVillage(helper, new BlockPos(64, 1, 1));
         Player player = helper.makeMockPlayer(GameType.SURVIVAL);
 
         Villager failedParent = com.orangevillager61.emeraldcapitalism.util.EntityCreation.create(
@@ -195,12 +197,13 @@ public final class VillagerSpawningGameTests {
                 "matching cow spawn egg did not create a baby");
         helper.assertValueEqual(nonVillagerStack.getCount(), 0,
                 "successful non-villager child path did not consume one egg");
+        VillageRegistryData.get(helper.getLevel()).removeScenarioVillage(village.getVillageId());
         helper.succeed();
     }
 
-    private static void installTestVillage(GameTestHelper helper, BlockPos localOrigin) {
+    private static VillageRecord installTestVillage(GameTestHelper helper, BlockPos localOrigin) {
         BlockPos center = helper.absolutePos(localOrigin);
-        VillageRegistryData.get(helper.getLevel()).getOrCreateVillage(
+        return VillageRegistryData.get(helper.getLevel()).getOrCreateVillage(
                 UUID.randomUUID(),
                 center,
                 new net.minecraft.world.phys.AABB(

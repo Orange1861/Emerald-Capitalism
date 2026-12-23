@@ -158,9 +158,9 @@ public final class EmeraldSkrimisherGameTests {
 
         UUID villageId = UUID.randomUUID();
         var registry = com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData.get(level);
-        var village = registry.getOrCreateVillage(villageId, bankPos, new AABB(
+        var village = registry.getOrCreateVillage(villageId, bankPos, GameTestVillages.withinTest(helper, new AABB(
                 bankPos.getX() - 4, bankPos.getY() - 2, bankPos.getZ() - 4,
-                bankPos.getX() + 4, bankPos.getY() + 2, bankPos.getZ() + 4));
+                bankPos.getX() + 4, bankPos.getY() + 2, bankPos.getZ() + 4)));
         registry.registerBankPosition(villageId, bankPos);
         bank.setVillageId(villageId);
         BankBlockEntity.serverTick(level, bankPos, level.getBlockState(bankPos), bank);
@@ -228,9 +228,9 @@ public final class EmeraldSkrimisherGameTests {
 
         UUID villageId = UUID.randomUUID();
         VillageRegistryData registry = VillageRegistryData.get(level);
-        var village = registry.getOrCreateVillage(villageId, bankPos, new AABB(
+        var village = registry.getOrCreateVillage(villageId, bankPos, GameTestVillages.withinTest(helper, new AABB(
                 bankPos.getX() - 8, bankPos.getY() - 2, bankPos.getZ() - 8,
-                bankPos.getX() + 8, bankPos.getY() + 2, bankPos.getZ() + 8));
+                bankPos.getX() + 8, bankPos.getY() + 2, bankPos.getZ() + 8)));
         registry.registerBankPosition(villageId, bankPos);
         bank.setVillageId(villageId);
         BankBlockEntity.serverTick(level, bankPos, level.getBlockState(bankPos), bank);
@@ -527,9 +527,9 @@ public final class EmeraldSkrimisherGameTests {
 
         UUID villageId = UUID.randomUUID();
         VillageRegistryData registry = VillageRegistryData.get(level);
-        registry.getOrCreateVillage(villageId, bankPos, new AABB(
+        registry.getOrCreateVillage(villageId, bankPos, GameTestVillages.withinTest(helper, new AABB(
                 bankPos.getX() - 8, bankPos.getY() - 2, bankPos.getZ() - 8,
-                bankPos.getX() + 8, bankPos.getY() + 2, bankPos.getZ() + 8));
+                bankPos.getX() + 8, bankPos.getY() + 2, bankPos.getZ() + 8)));
         registry.registerBankPosition(villageId, bankPos);
         bank.setVillageId(villageId);
         bank.setGolemConstructionPos(constructionPos);
@@ -614,9 +614,9 @@ public final class EmeraldSkrimisherGameTests {
             }
             UUID villageId = UUID.randomUUID();
             VillageRegistryData registry = VillageRegistryData.get(level);
-            registry.getOrCreateVillage(villageId, bankPos, new AABB(
+            registry.getOrCreateVillage(villageId, bankPos, GameTestVillages.withinTest(helper, new AABB(
                     bankPos.getX() - 8, bankPos.getY() - 2, bankPos.getZ() - 8,
-                    bankPos.getX() + 8, bankPos.getY() + 2, bankPos.getZ() + 8));
+                    bankPos.getX() + 8, bankPos.getY() + 2, bankPos.getZ() + 8)));
             registry.registerBankPosition(villageId, bankPos);
             bank.setVillageId(villageId);
             bank.setGolemConstructionPos(constructionPos);

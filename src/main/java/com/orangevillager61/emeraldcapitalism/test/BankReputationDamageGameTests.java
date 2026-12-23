@@ -89,7 +89,7 @@ public final class BankReputationDamageGameTests {
         ServerLevel level = helper.getLevel();
         Player player = helper.makeMockPlayer(GameType.SURVIVAL);
         BlockPos bankPos = helper.absolutePos(new BlockPos(1, 1, 1));
-        VillageRecord village = createContestedVillage(level, bankPos, player.getUUID());
+        VillageRecord village = createContestedVillage(helper, bankPos, player.getUUID());
 
             EmeraldGolem golem = com.orangevillager61.emeraldcapitalism.util.EntityCreation.create(
                     ECAPEntityTypes.EMERALD_GOLEM.get(), level);
@@ -125,7 +125,7 @@ public final class BankReputationDamageGameTests {
                 helper.fail("Bank block entity was not created");
                 return;
             }
-            VillageRecord village = createContestedVillage(level, bankPos, player.getUUID());
+            VillageRecord village = createContestedVillage(helper, bankPos, player.getUUID());
 
             Villager villager = com.orangevillager61.emeraldcapitalism.util.EntityCreation.create(EntityType.VILLAGER, level);
             if (villager == null) {
@@ -159,11 +159,12 @@ public final class BankReputationDamageGameTests {
         helper.succeed();
     }
 
-    private static VillageRecord createContestedVillage(ServerLevel level, BlockPos bankPos, UUID candidateId) {
+    private static VillageRecord createContestedVillage(GameTestHelper helper, BlockPos bankPos, UUID candidateId) {
+        ServerLevel level = helper.getLevel();
         VillageRegistryData registry = VillageRegistryData.get(level);
         UUID villageId = UUID.randomUUID();
         VillageRecord village = registry.getOrCreateVillage(villageId, bankPos,
-                new AABB(bankPos).inflate(8.0D));
+                GameTestVillages.withinTest(helper, new AABB(bankPos).inflate(8.0D)));
         registry.registerBankPosition(villageId, bankPos);
         if (!village.becomeGovernorCandidate(candidateId, 100, level.getGameTime())) {
             throw new IllegalStateException("could not establish contested governor candidate");

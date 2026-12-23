@@ -3,6 +3,7 @@ package com.orangevillager61.emeraldcapitalism.entity.ai;
 import com.mojang.authlib.GameProfile;
 import com.orangevillager61.emeraldcapitalism.Config;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
+import com.orangevillager61.emeraldcapitalism.test.GameTestVillages;
 import com.orangevillager61.emeraldcapitalism.util.PerformanceTimingCounters;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageGovernance;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
@@ -86,7 +87,7 @@ public final class MayorGovernorCandidateGameTests {
         mayor.setVillagerData(mayor.getVillagerData().setProfession(ECAPVillagerProfessions.MAYOR.get()));
 
         ServerPlayer candidate = createCandidate(level, mayor.blockPosition().above(20));
-        VillageRecord village = createVillage(level, mayor);
+        VillageRecord village = createVillage(helper, mayor);
         helper.assertTrue(village.becomeGovernorCandidate(
                         candidate.getUUID(), Config.governorCandidateOpinionThreshold + 1,
                         level.getGameTime()),
@@ -116,7 +117,7 @@ public final class MayorGovernorCandidateGameTests {
 
         BlockPos candidateStart = helper.absolutePos(new BlockPos(12, 1, 1));
         ServerPlayer candidate = createCandidate(level, candidateStart);
-        VillageRecord village = createVillage(level, mayor);
+        VillageRecord village = createVillage(helper, mayor);
         helper.assertTrue(village.becomeGovernorCandidate(
                         candidate.getUUID(), Config.governorCandidateOpinionThreshold + 1,
                         level.getGameTime()),
@@ -138,7 +139,7 @@ public final class MayorGovernorCandidateGameTests {
         mayor.setVillagerData(mayor.getVillagerData().setProfession(ECAPVillagerProfessions.MAYOR.get()));
 
         ServerPlayer candidate = createCandidate(level, mayor.blockPosition());
-        VillageRecord village = createVillage(level, mayor);
+        VillageRecord village = createVillage(helper, mayor);
         helper.assertTrue(village.becomeGovernorCandidate(
                         candidate.getUUID(), Config.governorCandidateOpinionThreshold + 1,
                         level.getGameTime()),
@@ -153,10 +154,11 @@ public final class MayorGovernorCandidateGameTests {
         helper.succeed();
     }
 
-    private static VillageRecord createVillage(ServerLevel level, Villager mayor) {
+    private static VillageRecord createVillage(GameTestHelper helper, Villager mayor) {
+        ServerLevel level = helper.getLevel();
         BlockPos mayorPos = mayor.blockPosition();
         VillageRecord village = VillageRegistryData.get(level).getOrCreateVillage(
-                UUID.randomUUID(), mayorPos, new AABB(mayorPos).inflate(16.0D));
+                UUID.randomUUID(), mayorPos, GameTestVillages.withinTest(helper, new AABB(mayorPos).inflate(16.0D)));
         village.addMember(new VillagerPOIRecord(
                 mayor.getUUID(), mayor.getName().getString(), "MAYOR",
                 null, null, null, mayor.getHealth(), VillagerPOIRecord.Status.ACTIVE,

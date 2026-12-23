@@ -42,9 +42,9 @@ public final class VillageManagerPersistenceGameTests {
         BlockPos bellPos = helper.absolutePos(new BlockPos(0, 1, 0));
         BlockPos bankPos = helper.absolutePos(new BlockPos(2, 1, 1));
         VillageRegistryData registry = VillageRegistryData.get(level);
-        registry.getOrCreateVillage(villageId, bellPos, new AABB(
+        registry.getOrCreateVillage(villageId, bellPos, GameTestVillages.withinTest(helper, new AABB(
                 managerPos.getX() - 8, managerPos.getY() - 4, managerPos.getZ() - 8,
-                managerPos.getX() + 8, managerPos.getY() + 4, managerPos.getZ() + 8));
+                managerPos.getX() + 8, managerPos.getY() + 4, managerPos.getZ() + 8)));
 
         original.setVillageId(villageId);
         original.registerBank(bankPos);

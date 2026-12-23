@@ -143,6 +143,7 @@ public final class FarmerWorkBehaviorGameTests {
         helper.assertTrue("emeraldcapitalism:farmer_work".equals(BrainMovementIntent.ownerOf(
                         farmer.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElse(null))),
                 "the started work did not publish its walk through the farmer work intent");
+        VillageRegistryData.get(level).removeScenarioVillage(village.getVillageId());
         helper.succeed();
     }
 
@@ -186,7 +187,11 @@ public final class FarmerWorkBehaviorGameTests {
                 }
             }
         }
-        Runnable release = () -> forced.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
+        UUID villageId = UUID.randomUUID();
+        Runnable release = () -> {
+            VillageRegistryData.get(level).removeScenarioVillage(villageId);
+            forced.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
+        };
         helper.runAfterDelay(1_790, release);
 
         BlockPos composter = origin.offset(1, 1, 2);
@@ -194,7 +199,7 @@ public final class FarmerWorkBehaviorGameTests {
         BlockPos crop = origin.offset(44, 2, 2);
         level.setBlock(crop.below(), Blocks.FARMLAND.defaultBlockState(), 3);
         level.setBlock(crop, Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, CropBlock.MAX_AGE), 3);
-        VillageRecord village = VillageRegistryData.get(level).getOrCreateVillage(UUID.randomUUID(),
+        VillageRecord village = VillageRegistryData.get(level).getOrCreateVillage(villageId,
                 composter, new AABB(origin.getX(), origin.getY(), origin.getZ(),
                         origin.getX() + farthest + 1.0D, origin.getY() + 4.0D, origin.getZ() + 6.0D));
         village.addMatureCropWork(crop, level.getGameTime());

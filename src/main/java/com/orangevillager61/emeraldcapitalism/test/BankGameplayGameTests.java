@@ -1273,9 +1273,10 @@ public final class BankGameplayGameTests {
         chest.setItem(1, new ItemStack(Items.PUMPKIN));
 
         VillageRegistryData registry = VillageRegistryData.get(level);
-        registry.getOrCreateVillage(VILLAGE_ID, helper.absolutePos(new BlockPos(0, 1, 0)), new AABB(
-                bankPos.getX() - 8, bankPos.getY() - 4, bankPos.getZ() - 8,
-                bankPos.getX() + 8, bankPos.getY() + 4, bankPos.getZ() + 8));
+        registry.getOrCreateVillage(VILLAGE_ID, helper.absolutePos(new BlockPos(0, 1, 0)),
+                GameTestVillages.withinTest(helper, new AABB(
+                        bankPos.getX() - 8, bankPos.getY() - 4, bankPos.getZ() - 8,
+                        bankPos.getX() + 8, bankPos.getY() + 4, bankPos.getZ() + 8)));
         original.setVillageId(VILLAGE_ID);
         registry.registerBankPosition(VILLAGE_ID, bankPos);
         original.setBankName("Vault North");
@@ -1474,9 +1475,9 @@ public final class BankGameplayGameTests {
 
         UUID villageId = UUID.randomUUID();
         VillageRegistryData registry = VillageRegistryData.get(level);
-        registry.getOrCreateVillage(villageId, bankPos, new AABB(
+        registry.getOrCreateVillage(villageId, bankPos, GameTestVillages.withinTest(helper, new AABB(
                 bankPos.getX() - villageRadius, bankPos.getY() - 2, bankPos.getZ() - villageRadius,
-                bankPos.getX() + villageRadius, bankPos.getY() + 2, bankPos.getZ() + villageRadius));
+                bankPos.getX() + villageRadius, bankPos.getY() + 2, bankPos.getZ() + villageRadius)));
         registry.registerBankPosition(villageId, bankPos);
         bank.setVillageId(villageId);
         chest.setItem(0, new ItemStack(item, amount));

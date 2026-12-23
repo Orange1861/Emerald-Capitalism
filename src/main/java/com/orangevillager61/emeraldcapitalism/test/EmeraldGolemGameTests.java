@@ -588,7 +588,8 @@ public final class EmeraldGolemGameTests {
         helper.setBlock(new BlockPos(3, 1, 1), Blocks.STONE.defaultBlockState());
         UUID villageId = UUID.randomUUID();
         VillageRecord village = VillageRegistryData.get(level).getOrCreateVillage(
-                villageId, bankPos, new net.minecraft.world.phys.AABB(bankPos).inflate(8.0D));
+                villageId, bankPos, GameTestVillages.withinTest(helper,
+                        new net.minecraft.world.phys.AABB(bankPos).inflate(8.0D)));
         bank.setVillageId(villageId);
         VillageRegistryData.get(level).registerBankPosition(villageId, bankPos);
         var mayor = helper.spawnWithNoFreeWill(net.minecraft.world.entity.EntityType.VILLAGER, 5, 1, 1);
@@ -667,7 +668,8 @@ public final class EmeraldGolemGameTests {
         helper.setBlock(new BlockPos(3, 1, 1), Blocks.STONE.defaultBlockState());
         UUID villageId = UUID.randomUUID();
         VillageRecord village = VillageRegistryData.get(level).getOrCreateVillage(
-                villageId, bankPos, new net.minecraft.world.phys.AABB(bankPos).inflate(20.0D));
+                villageId, bankPos, GameTestVillages.withinTest(helper,
+                        new net.minecraft.world.phys.AABB(bankPos).inflate(20.0D)));
         bank.setVillageId(villageId);
         VillageRegistryData.get(level).registerBankPosition(villageId, bankPos);
         // Keep the Mayor in the registered village but outside the golem's
