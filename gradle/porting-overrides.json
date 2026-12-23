@@ -13,12 +13,7 @@
         "src/main/resources/data/minecraft/tags/block/wool.json",
         "src/main/resources/data/minecraft/tags/block/mineable/pickaxe.json",
         "src/main/resources/data/minecraft/tags/item/wool.json",
-        "src/main/resources/data/minecraft/tags/point_of_interest_type/acquirable_job_site.json",
-        "src/main/resources/data/minecraft/worldgen/template_pool/village/desert/houses.json",
-        "src/main/resources/data/minecraft/worldgen/template_pool/village/plains/houses.json",
-        "src/main/resources/data/minecraft/worldgen/template_pool/village/savanna/houses.json",
-        "src/main/resources/data/minecraft/worldgen/template_pool/village/snowy/houses.json",
-        "src/main/resources/data/minecraft/worldgen/template_pool/village/taiga/houses.json"
+        "src/main/resources/data/minecraft/tags/point_of_interest_type/acquirable_job_site.json"
       ]
     },
     "1.21.4": {

@@ -28,6 +28,7 @@ import com.orangevillager61.emeraldcapitalism.util.ModIds;
 import com.orangevillager61.emeraldcapitalism.world.village.naming.data.RootLexiconRegistry;
 import com.orangevillager61.emeraldcapitalism.world.village.books.LibraryBookRegistry;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageTemplateWarmup;
+import com.orangevillager61.emeraldcapitalism.world.villagefarms.VillageFarmPoolReplacer;
 import com.orangevillager61.emeraldcapitalism.world.village.pipeline.VillageGenerationPipeline;
 import org.slf4j.Logger;
 
@@ -49,6 +50,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
  //?}
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 
@@ -73,6 +75,11 @@ public class EmeraldCapitalism {
         modEventBus.addListener(Config::onLoad);
 
         modContainer.registerConfig(ModConfig.Type.COMMON, Config.SPEC);
+    }
+
+    @SubscribeEvent
+    public void onServerAboutToStart(ServerAboutToStartEvent event) {
+        VillageFarmPoolReplacer.replaceVanillaFarms(event.getServer().registryAccess());
     }
 
     @SubscribeEvent

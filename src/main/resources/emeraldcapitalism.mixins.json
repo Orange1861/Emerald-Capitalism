@@ -21,7 +21,9 @@
     "MoveToTargetSinkMixin",
     "ZombieDoorBreakingMixin",
     "ZombieVillagerConversionMixin",
-    "VillagerHostilesSensorMixin"
+    "VillagerHostilesSensorMixin",
+    "StructureTemplatePoolAccessor",
+    "SinglePoolElementAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

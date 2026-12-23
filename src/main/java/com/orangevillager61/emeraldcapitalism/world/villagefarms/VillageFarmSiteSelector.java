@@ -51,18 +51,18 @@ public class VillageFarmSiteSelector {
 
     static {
         BIOME_FARMS.put("PLAINS", List.of(
-                new FarmTemplate("minecraft:village/plains/houses/plains_large_farm_1", "minecraft:farm_plains"),
-                new FarmTemplate("minecraft:village/plains/houses/plains_small_farm_1", "minecraft:farm_plains")
+                new FarmTemplate("emeraldcapitalism:village/plains/houses/plains_large_farm_1", "minecraft:farm_plains"),
+                new FarmTemplate("emeraldcapitalism:village/plains/houses/plains_large_farm_2", "minecraft:farm_plains"),
+                new FarmTemplate("emeraldcapitalism:village/plains/houses/plains_small_farm_1", "minecraft:farm_plains")
         ));
         BIOME_FARMS.put("DESERT", List.of(
-                new FarmTemplate("minecraft:village/desert/houses/desert_farm_1", "minecraft:farm_desert"),
-                new FarmTemplate("minecraft:village/desert/houses/desert_farm_2", "minecraft:farm_desert")
+                new FarmTemplate("emeraldcapitalism:village/desert/houses/desert_farm_1", "minecraft:farm_desert"),
+                new FarmTemplate("emeraldcapitalism:village/desert/houses/desert_farm_2", "minecraft:farm_desert")
         ));
         BIOME_FARMS.put("SAVANNA", List.of(
-                new FarmTemplate("minecraft:village/savanna/houses/savanna_large_farm_1", "minecraft:farm_savanna"),
-                new FarmTemplate("minecraft:village/savanna/houses/savanna_large_farm_2", "minecraft:farm_savanna"),
-                new FarmTemplate("minecraft:village/savanna/houses/savanna_small_farm_1", "minecraft:farm_savanna")
+                new FarmTemplate("emeraldcapitalism:village/savanna/houses/savanna_large_farm_2", "minecraft:farm_savanna")
         ));
+        // Taiga and snowy use vanilla farms until the mod has its own for them.
         BIOME_FARMS.put("TAIGA", List.of(
                 new FarmTemplate("minecraft:village/taiga/houses/taiga_large_farm_1", "minecraft:farm_taiga"),
                 new FarmTemplate("minecraft:village/taiga/houses/taiga_large_farm_2", "minecraft:farm_taiga"),
@@ -81,6 +81,11 @@ public class VillageFarmSiteSelector {
         ResourceLocation processorLocation() {
             return ResourceLocation.parse(processorPath);
         }
+    }
+
+    /** Templates that outskirt farms of this biome type are chosen from. */
+    public static List<ResourceLocation> farmTemplates(String biomeType) {
+        return BIOME_FARMS.getOrDefault(biomeType, List.of()).stream().map(FarmTemplate::nbtLocation).toList();
     }
 
     private record TemplateDetails(FarmTemplate template, int sizeX, int sizeZ) {}

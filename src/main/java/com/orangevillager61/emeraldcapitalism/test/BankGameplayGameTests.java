@@ -334,7 +334,7 @@ public final class BankGameplayGameTests {
     public static void bankTripsUseDistanceAwareNightBoundary(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         level.setDayTime(11_000L);
-        setupMarketBank(helper, Items.PUMPKIN, 0, 32);
+        BankBlockEntity bank = setupMarketBank(helper, Items.PUMPKIN, 0, 32);
 
         Villager nearby = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 2, 1, 1);
         nearby.getInventory().setItem(0, new ItemStack(Items.PUMPKIN, 3));
@@ -366,6 +366,12 @@ public final class BankGameplayGameTests {
         BankAccountData.get(level).openAccount(nightVillager.getUUID());
         helper.assertFalse(new VillagerInventoryBankGoal(nightVillager).canUse(),
                 "villager started a new bank trip during the night");
+
+        // This village reaches far past the test's own structure. Left registered, it takes in the
+        // villagers of whichever tests the grid puts beside this one.
+        VillageRegistryData registry = VillageRegistryData.get(level);
+        registry.deregisterBankPosition(bank.getVillageId(), bank.getBlockPos());
+        registry.removeScenarioVillage(bank.getVillageId());
         helper.succeed();
     }
 

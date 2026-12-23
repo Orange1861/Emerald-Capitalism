@@ -19,6 +19,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.JigsawBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.structure.templatesystem.BlockIgnoreProcessor;
 import net.minecraft.world.level.levelgen.structure.templatesystem.JigsawReplacementProcessor;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessorList;
@@ -31,7 +32,7 @@ import java.util.*;
 
 /**
  * Places farm structures into the world with terrain adaptation.
- * Loads vanilla farm NBT templates and applies biome-appropriate processors.
+ * Loads farm NBT templates and applies biome-appropriate processors.
  */
 public class VillageFarmPlacer {
 
@@ -435,6 +436,9 @@ public class VillageFarmPlacer {
                         placement.processorList());
             }
             settings.addProcessor(JigsawReplacementProcessor.INSTANCE);
+            // As in village generation: empty template cells keep the leveled ground instead of
+            // digging into it, and a structure block saved with the template is not placed.
+            settings.addProcessor(BlockIgnoreProcessor.STRUCTURE_AND_AIR);
             BlockPos desiredMinCorner = new BlockPos(placement.origin().getX(),
                     surfaceSnapshot.placementY(), placement.origin().getZ());
             placePos = StructureTemplate.getZeroPositionWithTransform(

@@ -1,68 +1,53 @@
 package com.orangevillager61.emeraldcapitalism.village;
 
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import com.orangevillager61.emeraldcapitalism.util.ModIds;
+import net.minecraft.resources.ResourceLocation;
 
-/**
- * Catalog of known village farm structure identifiers by biome.
- */
+import java.util.List;
+import java.util.Set;
+
+/** The vanilla farms in each village house pool and the mod farms that take their place. */
 public final class FarmStructureCatalog {
 
-    // Vanilla farm structure names by biome.
-    // Matched by name against pool element string representations.
-    public static final Map<String, List<String>> VANILLA_FARM_STRUCTURES = new HashMap<>();
+    /**
+     * Farms of one village type.
+     *
+     * @param village      village type as it appears in the pool path
+     * @param vanillaFarms exact vanilla templates to replace, including abandoned-village variants
+     * @param modFarms     mod templates that share the vanilla farms' weight evenly
+     */
+    public record VillageFarms(String village, Set<ResourceLocation> vanillaFarms,
+                               List<ResourceLocation> modFarms) {}
 
-    // Extra mod-only farms that were intended for pool injection.
-    public static final Map<String, List<String>> MOD_EXCLUSIVE_FARM_STRUCTURES = Map.of(
-            "plains", List.of("plains_large_farm_2")
-    );
-
-    static {
-        VANILLA_FARM_STRUCTURES.put("plains", List.of(
-                "plains_small_farm_1",
-                "plains_large_farm_1"
-        ));
-        VANILLA_FARM_STRUCTURES.put("desert", List.of(
-                "desert_farm_1",
-                "desert_farm_2",
-                "desert_large_farm_1"
-        ));
-        VANILLA_FARM_STRUCTURES.put("savanna", List.of(
-                "savanna_small_farm",
-                "savanna_large_farm_1",
-                "savanna_large_farm_2"
-        ));
-        VANILLA_FARM_STRUCTURES.put("taiga", List.of(
-                "taiga_small_farm_1",
-                "taiga_large_farm_1",
-                "taiga_large_farm_2"
-        ));
-        VANILLA_FARM_STRUCTURES.put("snowy", List.of(
-                "snowy_farm_1",
-                "snowy_farm_2"
-        ));
-    }
+    /**
+     * Taiga and snowy villages are absent because they have no mod farms yet, so they keep
+     * the vanilla ones. The mod's {@code plains_large_farm_1} is absent because at 20 blocks
+     * long it cannot fit inside any plains street piece, which a village building must do.
+     * Outskirt farms have no such limit and do use it.
+     */
+    public static final List<VillageFarms> REPLACED_FARMS = List.of(
+            new VillageFarms("plains",
+                    Set.of(vanilla("village/plains/houses/plains_large_farm_1"),
+                            vanilla("village/plains/houses/plains_small_farm_1")),
+                    List.of(ModIds.id("village/plains/houses/plains_large_farm_2"),
+                            ModIds.id("village/plains/houses/plains_small_farm_1"))),
+            new VillageFarms("desert",
+                    Set.of(vanilla("village/desert/houses/desert_large_farm_1"),
+                            vanilla("village/desert/houses/desert_farm_1"),
+                            vanilla("village/desert/houses/desert_farm_2")),
+                    List.of(ModIds.id("village/desert/houses/desert_farm_1"),
+                            ModIds.id("village/desert/houses/desert_farm_2"))),
+            new VillageFarms("savanna",
+                    Set.of(vanilla("village/savanna/houses/savanna_large_farm_1"),
+                            vanilla("village/savanna/houses/savanna_large_farm_2"),
+                            vanilla("village/savanna/houses/savanna_small_farm"),
+                            vanilla("village/savanna/zombie/houses/savanna_large_farm_2")),
+                    List.of(ModIds.id("village/savanna/houses/savanna_large_farm_2"))));
 
     private FarmStructureCatalog() {
     }
 
-    /**
-     * Checks whether an element string contains any known farm name.
-     *
-     * @param elementStr structure pool element toString() value
-     * @param farmNames configured farm name list
-     * @return matched farm name or null
-     */
-    public static String findMatchingFarm(String elementStr, List<String> farmNames) {
-        if (elementStr == null) {
-            return null;
-        }
-        for (String farmName : farmNames) {
-            if (elementStr.contains(farmName)) {
-                return farmName;
-            }
-        }
-        return null;
+    private static ResourceLocation vanilla(String path) {
+        return ResourceLocation.withDefaultNamespace(path);
     }
 }

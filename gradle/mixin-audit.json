@@ -295,6 +295,21 @@
       "supportedEventAlternative": "LivingConversionEvent.Post observes the outcome after conversion and cannot replace the pre-conversion difficulty gate."
     },
     {
+      "id": "village-farm-pools",
+      "config": "src/main/resources/emeraldcapitalism.mixins.json",
+      "side": "server",
+      "auditMode": "gametest",
+      "mixins": ["StructureTemplatePoolAccessor", "SinglePoolElementAccessor"],
+      "invariant": "Plains, desert, and savanna village pools offer the mod's farms in place of vanilla farms at unchanged odds, while every other pool entry is preserved.",
+      "tests": [
+        "villagefarmpoolgametests.villagepoolsoffermodfarmsatvanillaodds",
+        "villagefarmpoolgametests.generatedvillagescontaineverymodfarmandnovanillafarm"
+      ],
+      "target": "net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool#templates and SinglePoolElement#template, #processors",
+      "injectionPoint": "ACCESSOR; read-only field access used once per server from ServerAboutToStartEvent",
+      "supportedEventAlternative": "NeoForge has no template-pool modifier, and a pool file override would discard entries added by datapacks and other mods."
+    },
+    {
       "id": "client-profession-texture",
       "config": "src/main/resources/emeraldcapitalism.client.mixins.json",
       "side": "client",
