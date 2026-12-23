@@ -586,9 +586,8 @@ public class VillageRecord {
     @Nullable
     private FurnacePool furnacePool;
     private long lastFurnaceReconcileTick = Long.MIN_VALUE;
-    /** Missing-door positions currently claimed by a mayor for repair. Cleared on server load. */
-    private final Set<BlockPos> claimedDoorPositions = new HashSet<>();
-    private final Map<BlockPos, UUID> doorClaimOwners = new HashMap<>();
+    /** Profession key of the mayor's door-repair claims in the claim ledger. */
+    private static final String DOOR_CLAIM_PROFESSION = "MAYOR";
     /** Whether farmer repair work is enabled for this village. */
     private boolean farmlandRepairEnabled = Config.enableFarmlandRepair;
     /** Whether door cache repair/tracking is enabled for this village. */
@@ -1026,7 +1025,7 @@ public class VillageRecord {
             doorRegistry.clear();
             missingDoorRegistry.clear();
             doorPlacements.clear();
-            claimedDoorPositions.clear();
+            releaseDoorClaimsIf(pos -> true);
             if (fullScanState != null) {
                 fullScanState.doors.clear();
                 fullScanState.doorPlacements.clear();
@@ -1111,7 +1110,7 @@ public class VillageRecord {
         doorRegistry.removeIf(pos -> !containsPos(newBox, pos));
         missingDoorRegistry.removeIf(pos -> !containsPos(newBox, pos));
         doorPlacements.keySet().removeIf(pos -> !containsPos(newBox, pos));
-        claimedDoorPositions.removeIf(pos -> !containsPos(newBox, pos));
+        releaseDoorClaimsIf(pos -> !containsPos(newBox, pos));
 
         // Scan only the delta volume (regions in newBox but not in oldBox)
         scanDeltaArea(level, oldBox, newBox);
@@ -1661,7 +1660,7 @@ public class VillageRecord {
         Set<BlockPos> trackedDoorPositions = new HashSet<>(doorRegistry);
         trackedDoorPositions.addAll(missingDoorRegistry);
         doorPlacements.keySet().retainAll(trackedDoorPositions);
-        claimedDoorPositions.retainAll(missingDoorRegistry);
+        releaseDoorClaimsIf(pos -> !missingDoorRegistry.contains(pos));
         farmWork.reconcileRepairQueue(level);
         int matureCropsAdded = 0;
         for (BlockPos position : state.matureCrops) {
@@ -2073,7 +2072,7 @@ public class VillageRecord {
 
     public void clearClaimed() {
         farmWork.clearClaimed();
-        claimedDoorPositions.clear();
+        releaseDoorClaimsIf(pos -> true);
     }
 
     public BlockPos getNearestUnclaimedRepair(BlockPos origin, double maxRange) {
@@ -2142,7 +2141,23 @@ public class VillageRecord {
 
     /** Returns an unmodifiable view of missing-door positions claimed by mayors. */
     public Set<BlockPos> getClaimedDoorPositions() {
-        return Collections.unmodifiableSet(claimedDoorPositions);
+        return claimLedger.targets(ClaimLedger.Kind.DOOR_REPAIR).stream()
+                .map(BlockPos::of)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+    private ClaimLedger.Key doorClaimKey(BlockPos pos) {
+        return new ClaimLedger.Key(villageId, DOOR_CLAIM_PROFESSION, ClaimLedger.Kind.DOOR_REPAIR,
+                pos.asLong());
+    }
+
+    private boolean isDoorClaimed(BlockPos pos) {
+        return claimLedger.holder(doorClaimKey(pos)).isPresent();
+    }
+
+    private boolean releaseDoorClaimsIf(java.util.function.Predicate<BlockPos> filter) {
+        return claimLedger.releaseMatching(key -> key.kind() == ClaimLedger.Kind.DOOR_REPAIR
+                && filter.test(BlockPos.of(key.target()))) > 0;
     }
 
     /** Adds a position to the farmland registry, returning whether persistent state changed. */
@@ -2163,7 +2178,7 @@ public class VillageRecord {
         DoorPlacement placement = DoorPlacement.fromState(state);
         boolean changed = doorRegistry.add(immutablePos);
         changed |= missingDoorRegistry.remove(pos);
-        changed |= claimedDoorPositions.remove(pos);
+        changed |= releaseDoorClaimsIf(pos::equals);
         changed |= !placement.equals(doorPlacements.put(immutablePos, placement));
         if (fullScanState != null) {
             fullScanState.doors.add(immutablePos);
@@ -2184,7 +2199,7 @@ public class VillageRecord {
         if (!missingDoorRegistry.contains(pos)) {
             doorPlacements.remove(pos);
         }
-        claimedDoorPositions.remove(pos);
+        releaseDoorClaimsIf(pos::equals);
         if (fullScanState != null) {
             fullScanState.doors.remove(pos);
             fullScanState.doorPlacements.remove(pos);
@@ -2206,7 +2221,7 @@ public class VillageRecord {
         if (wasTracked) {
             EmeraldCapitalism.LOGGER.info(
                     "[ECAP][DoorCache] MISSING village={} base={} missingCount={} claimedBefore={}",
-                    villageId, pos, missingDoorRegistry.size(), claimedDoorPositions.contains(pos));
+                    villageId, pos, missingDoorRegistry.size(), isDoorClaimed(pos));
         }
         return wasTracked;
     }
@@ -2218,7 +2233,7 @@ public class VillageRecord {
         }
         boolean wasMissing = missingDoorRegistry.remove(pos);
         boolean wasAdded = doorRegistry.add(pos.immutable());
-        claimedDoorPositions.remove(pos);
+        releaseDoorClaimsIf(pos::equals);
         if (fullScanState != null) {
             fullScanState.doors.add(pos.immutable());
         }
@@ -2233,7 +2248,7 @@ public class VillageRecord {
         boolean changed = !missingDoorRegistry.isEmpty();
         doorPlacements.keySet().removeAll(missingDoorRegistry);
         missingDoorRegistry.clear();
-        claimedDoorPositions.clear();
+        releaseDoorClaimsIf(pos -> true);
         return changed;
     }
 
@@ -2261,7 +2276,7 @@ public class VillageRecord {
         BlockPos nearest = null;
         double nearestDistSq = Double.MAX_VALUE;
         for (BlockPos pos : missingDoorRegistry) {
-            if (claimedDoorPositions.contains(pos) || !acceptable.test(pos)) {
+            if (isDoorClaimed(pos) || !acceptable.test(pos)) {
                 continue;
             }
             double distSq = origin.distSqr(pos);
@@ -2273,28 +2288,19 @@ public class VillageRecord {
         return nearest;
     }
 
-    /** Claims a missing door for one mayor until the repair goal finishes or stops. */
-    public boolean claimDoorPosition(BlockPos pos, UUID mayorId) {
+    /** Claims a missing door for one mayor; empty if it is not missing or already claimed. */
+    public Optional<ClaimLedger.Claim> claimDoorPosition(BlockPos pos, UUID mayorId) {
         Objects.requireNonNull(mayorId, "mayorId");
-        if (missingDoorRegistry.contains(pos) && !claimedDoorPositions.contains(pos)) {
-            BlockPos immutablePos = pos.immutable();
-            claimedDoorPositions.add(immutablePos);
-            doorClaimOwners.keySet().retainAll(claimedDoorPositions);
-            doorClaimOwners.put(immutablePos, mayorId);
-            return true;
+        if (!missingDoorRegistry.contains(pos) || isDoorClaimed(pos)) {
+            return Optional.empty();
         }
-        return false;
-    }
-
-    /** Releases a missing door claim so another mayor can repair it. */
-    public void unclaimDoorPosition(BlockPos pos) {
-        claimedDoorPositions.remove(pos);
+        return claimLedger.tryClaim(doorClaimKey(pos), mayorId);
     }
 
     /** Releases only this village's door claims held by {@code mayorId}. */
     public boolean releaseDoorClaims(UUID mayorId) {
         Objects.requireNonNull(mayorId, "mayorId");
-        return claimedDoorPositions.removeIf(pos -> mayorId.equals(doorClaimOwners.get(pos)));
+        return claimLedger.releaseOwner(mayorId, DOOR_CLAIM_PROFESSION) > 0;
     }
 
     // Data retrieval (from cache)

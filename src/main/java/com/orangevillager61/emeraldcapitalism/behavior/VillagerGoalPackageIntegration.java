@@ -5,6 +5,7 @@ import com.mojang.datafixers.util.Pair;
 import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerBreadBehavior;
 import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerWorkBehavior;
 import com.orangevillager61.emeraldcapitalism.entity.ai.LumberjackWorkBehavior;
+import com.orangevillager61.emeraldcapitalism.entity.ai.MayorDoorRepairBehavior;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.behavior.BehaviorControl;
@@ -75,6 +76,32 @@ public final class VillagerGoalPackageIntegration {
         return withBegging(original, Activity.WORK);
     }
 
+    public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super Villager>>> addIdleBehaviors(
+            VillagerProfession profession,
+            List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> original) {
+        return withEscort(profession, addIdleBehaviors(original), Activity.IDLE);
+    }
+
+    public static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super Villager>>> addMeetBehaviors(
+            VillagerProfession profession,
+            List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> original) {
+        return withEscort(profession, addMeetBehaviors(original), Activity.MEET);
+    }
+
+    /** Only a mayor escorts the governor candidate. */
+    private static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super Villager>>> withEscort(
+            VillagerProfession profession,
+            ImmutableList<Pair<Integer, ? extends BehaviorControl<? super Villager>>> original,
+            Activity activity) {
+        if (profession != ECAPVillagerProfessions.MAYOR.get()) {
+            return original;
+        }
+        List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> modified = new ArrayList<>(original);
+        addIfMissing(modified, MayorFollowCandidateBehavior.class, MayorFollowCandidateBehavior.PRIORITY,
+                () -> new MayorFollowCandidateBehavior(activity));
+        return ImmutableList.copyOf(modified);
+    }
+
     /** Begging is never placed in REST, PANIC, RAID, or PLAY, so sleep and safety win there. */
     private static ImmutableList<Pair<Integer, ? extends BehaviorControl<? super Villager>>> withBegging(
             List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> original, Activity activity) {
@@ -107,6 +134,15 @@ public final class VillagerGoalPackageIntegration {
             addIfMissing(farmer, FarmerBreadBehavior.class,
                     FarmerBreadBehavior.PRIORITY, FarmerBreadBehavior::new);
             return ImmutableList.copyOf(farmer);
+        }
+        if (profession == ECAPVillagerProfessions.MAYOR.get()) {
+            // Door repair adds to vanilla's work, so the job-site gate and walker stay; the
+            // behavior republishes its target every tick while it runs.
+            List<Pair<Integer, ? extends BehaviorControl<? super Villager>>> mayor =
+                    new ArrayList<>(withEscort(profession, common, Activity.WORK));
+            addIfMissing(mayor, MayorDoorRepairBehavior.class,
+                    MayorDoorRepairBehavior.PRIORITY, MayorDoorRepairBehavior::new);
+            return ImmutableList.copyOf(mayor);
         }
         if (!banker && !lumberjack) {
             return common;

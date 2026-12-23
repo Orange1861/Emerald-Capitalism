@@ -23,7 +23,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * <p>Retained invariant: every returned core package has exactly one
  * fence-gate interaction and one boat-avoidance behavior, and every returned
  * idle, meet, and work package has exactly one begging behavior, and a banker's work package has one
- * work-side behavior and no vanilla job-site {@code RunOne}; no other vanilla entry is
+ * work-side behavior and no vanilla job-site {@code RunOne}; a mayor's idle, meet, and work
+ * packages each have one candidate-follow behavior and its work package one door-repair behavior;
+ * no other vanilla entry is
  * removed or reordered; every returned panic package has its two priority-1 walk-away movers
  * wrapped, once each, in the cover-seeking wrapper.</p>
  *
@@ -86,7 +88,7 @@ public class VillagerGoalPackagesMixin {
             float speedModifier,
             CallbackInfoReturnable<ImmutableList<Pair<Integer, ? extends BehaviorControl<? super Villager>>>> cir
     ) {
-        cir.setReturnValue(VillagerGoalPackageIntegration.addIdleBehaviors(cir.getReturnValue()));
+        cir.setReturnValue(VillagerGoalPackageIntegration.addIdleBehaviors(profession, cir.getReturnValue()));
     }
 
     @Inject(
@@ -100,7 +102,7 @@ public class VillagerGoalPackagesMixin {
             float speedModifier,
             CallbackInfoReturnable<ImmutableList<Pair<Integer, ? extends BehaviorControl<? super Villager>>>> cir
     ) {
-        cir.setReturnValue(VillagerGoalPackageIntegration.addMeetBehaviors(cir.getReturnValue()));
+        cir.setReturnValue(VillagerGoalPackageIntegration.addMeetBehaviors(profession, cir.getReturnValue()));
     }
 
     @Inject(

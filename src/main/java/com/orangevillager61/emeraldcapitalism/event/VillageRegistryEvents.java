@@ -9,8 +9,6 @@ import com.orangevillager61.emeraldcapitalism.entity.EmeraldGolem;
 import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerInventoryBankGoal;
 import com.orangevillager61.emeraldcapitalism.entity.ai.EmeraldSmithProcessorGoal;
 import com.orangevillager61.emeraldcapitalism.entity.ai.EmeraldSmithGolemConstructionGoal;
-import com.orangevillager61.emeraldcapitalism.entity.ai.MayorDoorRepairGoal;
-import com.orangevillager61.emeraldcapitalism.entity.ai.MayorFollowGovernorCandidateGoal;
 import com.orangevillager61.emeraldcapitalism.behavior.InteractWithFenceGateBehavior;
 import com.orangevillager61.emeraldcapitalism.network.POIOverlaySubscriptions;
 import com.orangevillager61.emeraldcapitalism.network.VillagePOIDataCache;
@@ -435,8 +433,6 @@ public class VillageRegistryEvents {
         // Profession-specific goals are present before profession assignment so
         // villagers that change profession after spawning/loading are covered as well.
         injectVillagerInventoryBankGoal(villager);
-        injectMayorDoorRepairGoal(villager);
-        injectMayorFollowGovernorCandidateGoal(villager);
         injectEmeraldSmithGolemConstructionGoal(villager);
         injectEmeraldSmithGoal(villager);
     }
@@ -458,30 +454,6 @@ public class VillageRegistryEvents {
             // becomes pending.
             villager.goalSelector.addGoal(VillagerInventoryBankGoal.GOAL_PRIORITY,
                     new VillagerInventoryBankGoal(villager));
-        }
-    }
-
-    /** Adds the daytime missing-door repair task to villagers when needed. */
-    private static void injectMayorDoorRepairGoal(Villager villager) {
-        boolean hasGoal = villager.goalSelector.getAvailableGoals().stream()
-                .anyMatch(g -> g.getGoal() instanceof MayorDoorRepairGoal);
-        if (!hasGoal) {
-            villager.goalSelector.addGoal(MayorDoorRepairGoal.GOAL_PRIORITY,
-                    new MayorDoorRepairGoal(villager));
-            EmeraldCapitalism.LOGGER.debug(
-                    "[ECAP][MayorRepair] INJECTED villager={} profession={} pos={} priority={} flags=MOVE,LOOK",
-                    villager.getUUID(), villager.getVillagerData().getProfession(), villager.blockPosition(),
-                    MayorDoorRepairGoal.GOAL_PRIORITY);
-        }
-    }
-
-    /** Adds the election-time goal that keeps the village Mayor with its candidate. */
-    private static void injectMayorFollowGovernorCandidateGoal(Villager villager) {
-        boolean hasGoal = villager.goalSelector.getAvailableGoals().stream()
-                .anyMatch(g -> g.getGoal() instanceof MayorFollowGovernorCandidateGoal);
-        if (!hasGoal) {
-            villager.goalSelector.addGoal(MayorFollowGovernorCandidateGoal.GOAL_PRIORITY,
-                    new MayorFollowGovernorCandidateGoal(villager));
         }
     }
 

@@ -34,6 +34,8 @@ public final class BrainMovementIntent {
     public static final int ORDINARY = 0;
     /** A begging session holds its journey and countdown against ordinary work. */
     public static final int BEGGING = 5;
+    /** A mayor escorting the governor candidate interrupts ordinary work and begging. */
+    public static final int ESCORT = 8;
     public static final int BOAT_AVOIDANCE = 10;
     public static final int PLAGUE_AVOIDANCE = 20;
     public static final int HOSTILE_PLAYER_FLEE = 30;
@@ -93,6 +95,24 @@ public final class BrainMovementIntent {
             return;
         }
         walkTarget = new OwnedWalkTarget(this, destination.immutable(), speedModifier, closeEnough);
+        brain.setMemory(MemoryModuleType.WALK_TARGET, walkTarget);
+        if (!sameRequest) {
+            publishedAt = gameTime;
+        }
+    }
+
+    /**
+     * Publishes a destination that follows {@code entity}. The same entity keeps the same target,
+     * and vanilla plans again only once it has moved.
+     */
+    public void walkToEntity(Villager villager, Entity entity, float speedModifier, int closeEnough,
+                             long gameTime) {
+        Brain<?> brain = villager.getBrain();
+        boolean sameRequest = walkTarget != null && walkTarget.tracks(entity, speedModifier, closeEnough);
+        if (sameRequest && brain.getMemory(MemoryModuleType.WALK_TARGET).orElse(null) == walkTarget) {
+            return;
+        }
+        walkTarget = new OwnedWalkTarget(this, new EntityTracker(entity, false), speedModifier, closeEnough);
         brain.setMemory(MemoryModuleType.WALK_TARGET, walkTarget);
         if (!sameRequest) {
             publishedAt = gameTime;
@@ -203,6 +223,18 @@ public final class BrainMovementIntent {
                                 int closeEnough) {
             super(destination, speedModifier, closeEnough);
             this.intent = intent;
+        }
+
+        private OwnedWalkTarget(BrainMovementIntent intent, EntityTracker tracker, float speedModifier,
+                                int closeEnough) {
+            super(tracker, speedModifier, closeEnough);
+            this.intent = intent;
+        }
+
+        private boolean tracks(Entity entity, float speedModifier, int closeEnough) {
+            return getTarget() instanceof EntityTracker tracker && tracker.getEntity() == entity
+                    && Float.compare(getSpeedModifier(), speedModifier) == 0
+                    && getCloseEnoughDist() == closeEnough;
         }
 
         private boolean matches(BlockPos destination, float speedModifier, int closeEnough) {

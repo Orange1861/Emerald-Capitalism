@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * Transient ledger of village-scoped claims on shared work targets.
@@ -35,7 +36,8 @@ public final class ClaimLedger {
         WORK_CELL,
         FARMLAND_REPAIR,
         MATURE_CROP,
-        ATTACHED_PUMPKIN
+        ATTACHED_PUMPKIN,
+        DOOR_REPAIR
     }
 
     public record Key(UUID villageId, String profession, Kind kind, long target) {
@@ -134,6 +136,20 @@ public final class ClaimLedger {
         int before = claims.size();
         claims.values().removeIf(claim -> claim.owner().equals(owner));
         return before - claims.size();
+    }
+
+    /** Releases every claim that matches, whoever holds it; for targets that stopped existing. */
+    public int releaseMatching(Predicate<Key> filter) {
+        Objects.requireNonNull(filter, "filter");
+        int before = claims.size();
+        claims.keySet().removeIf(filter);
+        return before - claims.size();
+    }
+
+    /** The claimed targets of one kind, in no particular order. */
+    public List<Long> targets(Kind kind) {
+        Objects.requireNonNull(kind, "kind");
+        return claims.keySet().stream().filter(key -> key.kind() == kind).map(Key::target).toList();
     }
 
     public Optional<UUID> holder(Key key) {

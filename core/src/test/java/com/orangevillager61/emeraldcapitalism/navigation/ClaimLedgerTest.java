@@ -154,4 +154,23 @@ class ClaimLedgerTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new ClaimLedger.Claim(key(VILLAGE, "farmer", ClaimLedger.Kind.TREE, 1L), ALICE, 0L));
     }
+
+    @Test
+    void releaseMatchingDropsOnlyMatchingTargetsAndLeavesTheirClaimsStale() {
+        ClaimLedger ledger = new ClaimLedger();
+        UUID village = UUID.randomUUID();
+        UUID owner = UUID.randomUUID();
+        ClaimLedger.Key gone = new ClaimLedger.Key(village, "MAYOR", ClaimLedger.Kind.DOOR_REPAIR, 1L);
+        ClaimLedger.Key kept = new ClaimLedger.Key(village, "MAYOR", ClaimLedger.Kind.DOOR_REPAIR, 2L);
+        ClaimLedger.Claim stale = ledger.tryClaim(gone, owner).orElseThrow();
+        ledger.tryClaim(kept, owner);
+
+        assertEquals(1, ledger.releaseMatching(key -> key.target() == 1L));
+        assertEquals(List.of(2L), ledger.targets(ClaimLedger.Kind.DOOR_REPAIR));
+        assertEquals(List.of(), ledger.targets(ClaimLedger.Kind.TREE));
+
+        ledger.tryClaim(gone, owner);
+        assertFalse(ledger.release(stale));
+        assertTrue(ledger.holder(gone).isPresent());
+    }
 }

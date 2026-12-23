@@ -313,6 +313,53 @@ public final class ScenarioRunnerGameTests {
                 removePlayer, "ready", "boat", "plague", "corner", "hostile");
     }
 
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scene_mayor_repair", timeoutTicks = 3_000)
+    public static void mayorDoorRepairSceneRuns(GameTestHelper helper) {
+        runJobScene(helper, "mayor_door_repair", List.of(), "released", "repaired");
+    }
+
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scene_mayor_follow", timeoutTicks = 3_000)
+    public static void mayorCandidateFollowSceneRuns(GameTestHelper helper) {
+        long previousDayTime = helper.getLevel().getDayTime();
+        BlockPos centre = helper.absolutePos(new BlockPos(MixedVillageScene.SIZE / 2, 1,
+                MixedVillageScene.SIZE / 2));
+        removeLeftoverVillages(helper, centre);
+        ServerPlayer player = MayorTestSupport.connectPlayer(helper, new BlockPos(7, 1, 3));
+        Scenario scene;
+        try {
+            scene = ScenarioRunner.load(helper.getLevel(), centre, "mayor_candidate_follow");
+            ScenarioRunner.start();
+        } catch (ScenarioRunner.ScenarioException exception) {
+            MayorTestSupport.disconnect(player);
+            helper.fail("load or start failed: " + exception.getMessage());
+            return;
+        }
+        Runnable finish = () -> {
+            try {
+                ScenarioRunner.reset();
+            } catch (ScenarioRunner.ScenarioException ignored) {
+                // Already reset by an earlier failure path.
+            }
+            MayorTestSupport.disconnect(player);
+            helper.getLevel().setDayTime(previousDayTime);
+        };
+        if (!act(helper, finish, "candidate", player)) {
+            return;
+        }
+        awaitCheckpoint(helper, scene, "following", finish, () -> {
+            MayorTestSupport.place(helper, player, new BlockPos(16, 1, 9));
+            awaitCheckpoint(helper, scene, "through_door", finish, () -> {
+                if (!act(helper, finish, "eligibility_off", player)) {
+                    return;
+                }
+                awaitCheckpoint(helper, scene, "stopped", finish, () -> {
+                    finish.run();
+                    helper.succeed();
+                });
+            });
+        });
+    }
+
     /** Loads and starts a scene, takes each step in turn, and requires the named checkpoints. */
     private static void runJobScene(GameTestHelper helper, String id, List<Step> steps, String last,
                                     String... alsoPassed) {

@@ -330,7 +330,7 @@ public final class VillagerSessionCleanupGameTests {
         village.dispatchFarmerWork(level, level.getGameTime());
         helper.assertTrue(village.getWorkCellLeasedTo(id) != null, "fixture farmer received no lease");
         helper.assertTrue(village.claimRepairPosition(id, work), "fixture farmer could not claim work");
-        helper.assertTrue(village.claimDoorPosition(door, id), "fixture farmer could not claim a door");
+        helper.assertTrue(village.claimDoorPosition(door, id).isPresent(), "fixture farmer could not claim a door");
 
         BlockPos log = helper.absolutePos(new BlockPos(localX, 1, 12));
         helper.assertTrue(LumberjackTreeClaims.tryClaim(level, id, null, List.of(log), null),

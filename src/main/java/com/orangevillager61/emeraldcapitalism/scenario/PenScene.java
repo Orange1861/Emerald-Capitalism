@@ -1,5 +1,7 @@
 package com.orangevillager61.emeraldcapitalism.scenario;
 
+import com.orangevillager61.emeraldcapitalism.registry.ECAPBlocks;
+import com.orangevillager61.emeraldcapitalism.registry.ECAPPoiTypes;
 import com.orangevillager61.emeraldcapitalism.util.EntityCreation;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
@@ -9,6 +11,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityType;
@@ -41,7 +44,8 @@ import java.util.function.BooleanSupplier;
  * The shared frame of a scene built inside a 20x20 glass pen that is its own mod village: held
  * villagers, timed checkpoints judged from the world, and cleanup. Callers: the scenes
  * {@link BankerScene}, {@link LumberjackTreeScene}, {@link LumberjackFurnaceScene},
- * {@link FearScene}, {@link BeggingScene}, {@link WantedItemScene}, and {@link RouteCapabilityScene}.
+ * {@link FearScene}, {@link BeggingScene}, {@link WantedItemScene}, {@link RouteCapabilityScene},
+ * {@link MayorCandidateFollowScene}, and {@link MayorDoorRepairScene}.
  */
 abstract class PenScene implements Scenario {
 
@@ -173,6 +177,15 @@ abstract class PenScene implements Scenario {
                 0, level.getGameTime()));
         actors.add(new Actor(role, villager));
         return villager;
+    }
+
+    /** Places a village manager and gives {@code mayor} its job site, as an appointment does. */
+    protected final void employAsMayor(Villager mayor, BlockPos local) {
+        place(local, ECAPBlocks.VILLAGE_MANAGER.get());
+        BlockPos pos = at(local);
+        level.getPoiManager().take(type -> type.is(ECAPPoiTypes.MAYOR.getKey()),
+                (type, found) -> found.equals(pos), pos, 1);
+        mayor.getBrain().setMemory(MemoryModuleType.JOB_SITE, GlobalPos.of(level.dimension(), pos));
     }
 
     protected final List<Actor> actors() {

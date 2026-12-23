@@ -103,6 +103,9 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         // No cooldown, so the gap between two stages is enough to start the visit.
         if (LumberjackTreeClaims.holdsTree(level, villager.getUUID())
                 || tasks.contains(VillagerTask.LOADING_FURNACE)
+                // A mayor's door errand holds the walk target; a visit would pull against it.
+                || tasks.contains(VillagerTask.FETCHING_DOOR_SUPPLIES)
+                || tasks.contains(VillagerTask.REPAIRING_DOOR)
                 || (!inventoryFull && tasks.contains(VillagerTask.COLLECTING_CHARCOAL))) {
             return false;
         }
