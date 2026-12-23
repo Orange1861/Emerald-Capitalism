@@ -108,6 +108,8 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
     private long nextRouteAttemptTick;
     private int routeRetries;
     private int reassertions;
+    /** Set when another walk target writer ends the task, as opposed to any other interruption. */
+    private boolean walkTargetTaken;
     private int breakTicks;
 
     public FarmerWorkBehavior() {
@@ -204,6 +206,7 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
             publishWalk(farmer, gameTime);
             return true;
         }
+        walkTargetTaken = true;
         return false;
     }
 
@@ -215,9 +218,11 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
             // Ignored by a task that already ended.
             task.interrupt(stopReason(farmer));
         }
-        // A route that already ended short of reach did not get there: without a hold, a task
-        // cut short while retrying would pick the same item again straight away.
-        if (item != null && village != null && routeRetries > 0) {
+        // A route that already ended short of reach and then lost its walk target did not get
+        // there: without a hold, the next task would pick the same item and walk back and forth.
+        // Job-site work, panic and the like say nothing about the item. A retry alone does not
+        // either, because a sink still finishing the previous walk erases the new target.
+        if (item != null && village != null && routeRetries > 0 && walkTargetTaken) {
             village.farmWork().holdWorkItem(farmer.getUUID(), item, gameTime);
         }
         giveUpItem(farmer, gameTime, task.stage() == TaskStage.FAIL);
@@ -227,6 +232,7 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
         intent.release(farmer);
         village = null;
         routeRetries = 0;
+        walkTargetTaken = false;
         if (nextLookupTick < gameTime) {
             nextLookupTick = gameTime + AFTER_WORK_LOOKUP_TICKS;
         }
@@ -473,6 +479,9 @@ public final class FarmerWorkBehavior extends Behavior<Villager> implements Vill
             destination = neighbor == null ? pos : neighbor;
             closeEnough = neighbor == null ? 2 : CLOSE_ENOUGH;
         }
+        // The sink keeps this memory until a later plan succeeds, so one already set belongs to
+        // a target this write replaces, such as a vanilla stroll the farmer could not reach.
+        farmer.getBrain().eraseMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE);
         intent.walkTo(farmer, destination, SPEED_MODIFIER, closeEnough, gameTime);
     }
 

@@ -366,6 +366,7 @@ public final class FarmerWorkBehaviorGameTests {
     /**
      * A journey that ends short of reach and is then taken over by vanilla's job-site stroll must
      * not offer the same item again at once: the farmer would walk back and forth for good.
+     * Vanilla's job-site work interrupting a retry says nothing about the item, so it is not held.
      */
     @GameTest(template = "empty_20x3x20", batch = "ecap_farmer_cut_short")
     public static void farmerWorkHoldsAnItemWhoseRouteEndedShort(GameTestHelper helper) {
@@ -375,21 +376,37 @@ public final class FarmerWorkBehaviorGameTests {
         WorkItem item = running.behavior().currentItem();
         helper.assertTrue(item != null, "the task holds no item");
         long now = level.getGameTime();
-        // What the movement sink does when a route is over.
+        // A sink still finishing the previous walk erases the new target, which counts a retry.
         farmer.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
         running.behavior().tickOrStop(level, farmer, now + 1);
-        for (int tick = 2; tick < 40 && running.behavior().currentItem() != null; tick++) {
+        farmer.getBrain().setMemory(MemoryModuleType.LAST_WORKED_AT_POI, now);
+        running.behavior().tickOrStop(level, farmer, now + 2);
+        helper.assertTrue(running.behavior().getStatus() == Behavior.Status.STOPPED,
+                "job-site work did not end the task");
+        helper.assertFalse(running.village().farmWork().isWorkItemHeld(farmer.getUUID(), item, now + 40),
+                "an item was held because job-site work interrupted it");
+
+        farmer.getBrain().eraseMemory(MemoryModuleType.LAST_WORKED_AT_POI);
+        FarmerWorkBehavior behavior = new FarmerWorkBehavior();
+        helper.assertTrue(behavior.tryStart(level, farmer, now), "the farmer work did not start again");
+        // What the movement sink does when a route is over.
+        farmer.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+        behavior.tickOrStop(level, farmer, now + 1);
+        for (int tick = 2; tick < 40 && behavior.currentItem() != null; tick++) {
             farmer.getBrain().setMemory(MemoryModuleType.WALK_TARGET,
                     new WalkTarget(farmer.blockPosition().east(3), 0.5F, 1));
-            running.behavior().tickOrStop(level, farmer, now + tick);
+            behavior.tickOrStop(level, farmer, now + tick);
         }
-        helper.assertTrue(running.behavior().currentItem() == null, "the task never ended");
+        helper.assertTrue(behavior.currentItem() == null, "the task never ended");
         helper.assertTrue(running.village().farmWork().isWorkItemHeld(farmer.getUUID(), item, now + 40),
                 "the item the route did not reach was offered again at once");
         helper.succeed();
     }
 
-    /** A farmer that has not landed cannot plan a route, which says nothing about the item. */
+    /**
+     * A farmer that has not landed cannot plan a route, and an unreachable mark left by a target
+     * the farmer overwrote was never about its own route. Neither says anything about the item.
+     */
     @GameTest(template = "empty_20x3x20", batch = "ecap_farmer_airborne")
     public static void farmerWorkDoesNotFailAnItemWhileAirborne(GameTestHelper helper) {
         Running running = start(helper);
@@ -406,6 +423,19 @@ public final class FarmerWorkBehaviorGameTests {
                 "the item was dropped while the farmer was in the air");
         helper.assertTrue(farmer.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET),
                 "the route was not asked for again");
+
+        farmer.setOnGround(true);
+        // Vanilla's stroll writes a target and the sink finds no complete route to it.
+        farmer.getBrain().setMemory(MemoryModuleType.WALK_TARGET,
+                new WalkTarget(farmer.blockPosition().below(2), 0.5F, 1));
+        farmer.getBrain().setMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, level.getGameTime());
+        running.behavior().tickOrStop(level, farmer, level.getGameTime() + 2);
+        // The sink ends that journey and erases whatever target is current.
+        farmer.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+        running.behavior().tickOrStop(level, farmer, level.getGameTime() + 3);
+
+        helper.assertTrue(item.equals(running.behavior().currentItem()),
+                "the item was failed for a route that was never planned to it");
         helper.succeed();
     }
 
