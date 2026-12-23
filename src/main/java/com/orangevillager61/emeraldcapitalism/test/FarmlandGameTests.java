@@ -290,7 +290,7 @@ public class FarmlandGameTests {
 
         VillageRegistryData data = VillageRegistryData.get(level);
         UUID vId = UUID.randomUUID();
-        AABB villageBounds = new AABB(absPos).inflate(50);
+        AABB villageBounds = new AABB(absPos).inflate(1);
         data.getOrCreateVillage(vId, absPos, villageBounds);
 
         helper.assertFalse(startsWork(helper, villager),

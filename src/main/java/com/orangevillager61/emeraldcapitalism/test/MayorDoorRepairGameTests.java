@@ -440,6 +440,7 @@ public final class MayorDoorRepairGameTests {
                 "periodic village verification did not queue the removed door");
         helper.assertValueEqual(village.getDoorPlacement(doorPos), placement,
                 "door placement was discarded when the door became missing");
+        VillageRegistryData.get(level).removeScenarioVillage(village.getVillageId());
         helper.succeed();
     }
 

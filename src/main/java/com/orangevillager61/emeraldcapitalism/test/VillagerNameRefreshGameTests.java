@@ -95,7 +95,8 @@ public final class VillagerNameRefreshGameTests {
                 bellPos.getX() - 8, bellPos.getY() - 4, bellPos.getZ() - 8,
                 bellPos.getX() + 9, bellPos.getY() + 5, bellPos.getZ() + 9);
         VillageRegistryData data = VillageRegistryData.get(helper.getLevel());
-        VillageRecord village = data.getOrCreateVillage(UUID.randomUUID(), bellPos, bounds);
+        VillageRecord village = data.getOrCreateVillage(UUID.randomUUID(), bellPos,
+                GameTestVillages.withinTest(helper, bounds));
         data.renameVillage(helper.getLevel(), village, name);
         return village;
     }

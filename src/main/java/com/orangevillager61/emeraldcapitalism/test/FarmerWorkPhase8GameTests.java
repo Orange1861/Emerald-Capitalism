@@ -211,6 +211,7 @@ public final class FarmerWorkPhase8GameTests {
                 "full scan did not retain the crop's farmland position");
         helper.assertTrue(village.getMatureCropWorkQueue().contains(crop),
                 "full scan did not queue an already-mature crop");
+        VillageRegistryData.get(level).removeScenarioVillage(village.getVillageId());
         helper.succeed();
     }
 
