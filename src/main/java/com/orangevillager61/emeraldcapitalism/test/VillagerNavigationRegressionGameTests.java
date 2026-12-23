@@ -4,11 +4,7 @@ import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerWorkBehavior;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRegistryData;
 import com.orangevillager61.emeraldcapitalism.world.village.VillagerPOIRecord;
-import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestHandle;
-import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestManager;
-import com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestTerminationReason;
 import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerLadderClaims;
-import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerNavigationTargets;
 import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerNavigationWatchdog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -142,17 +138,6 @@ public final class VillagerNavigationRegressionGameTests {
         awaitRealLadderWork(helper, farmer, pumpkin, new RealLadderProgress(), 980, false);
     }
 
-    @GameTest(template = "empty_3x8x3", batch = "ecap_navigation_real_ladder", timeoutTicks = 1_000)
-    public static void twoNormalVillagersContendForOneLadderAndOneWorkTarget(GameTestHelper helper) {
-        BlockPos pumpkin = installTwoLevelLadderPumpkin(helper, true);
-        Villager first = spawnNormalFarmer(helper, new BlockPos(1, 1, 1));
-        Villager second = spawnNormalFarmer(helper, new BlockPos(0, 1, 1));
-        BlockPos absolutePumpkin = helper.absolutePos(pumpkin);
-        ContentionObservation observation = new ContentionObservation();
-        helper.runAfterDelay(1, () -> awaitContendedLadderWork(
-                helper, first, second, absolutePumpkin, observation, 980));
-    }
-
     @GameTest(template = "empty_3x8x3", batch = "ecap_navigation_real_ladder", timeoutTicks = 1_200)
     public static void normalVillagerBlockedTopExitCancelsAndReplansWithoutCollision(
             GameTestHelper helper) {
@@ -195,6 +180,8 @@ public final class VillagerNavigationRegressionGameTests {
                 new RealLadderProgress(), 360);
     }
 
+    private static final BlockPos LADDER_JOB_SITE = new BlockPos(0, 1, 1);
+
     private static BlockPos installTwoLevelLadderPumpkin(GameTestHelper helper, boolean upper) {
         for (int x = 0; x < 3; x++) {
             for (int z = 0; z < 3; z++) {
@@ -225,12 +212,13 @@ public final class VillagerNavigationRegressionGameTests {
                 }
             }
         }
-        // Keep the job site clear of the lower pumpkin's attached stem.  The
-        // descending fixture places that stem at (1, 1, 2), so using that
-        // block would silently replace the composter and leave the normal
-        // farmer brain without a valid work-site precondition.
-        BlockPos jobSite = new BlockPos(1, 1, 1);
-        helper.setBlock(jobSite, Blocks.COMPOSTER.defaultBlockState());
+        // The job site is set into the side wall: on the floor it would block the ladder's foot,
+        // the only way onto and off the lower level.
+        helper.setBlock(LADDER_JOB_SITE, Blocks.COMPOSTER.defaultBlockState());
+        // A walk target on a solid block moves up to the first open space, so each target on the
+        // lower level has one above it. Without them the farmer is sent to the upper platform.
+        helper.setBlock(LADDER_JOB_SITE.above(), Blocks.AIR.defaultBlockState());
+        helper.setBlock(new BlockPos(2, 2, 2), Blocks.AIR.defaultBlockState());
         BlockPos pumpkin = upper ? new BlockPos(1, 5, 2) : new BlockPos(2, 1, 2);
         BlockPos stem = upper ? pumpkin.relative(Direction.WEST) : pumpkin.relative(Direction.WEST);
         helper.setBlock(pumpkin, Blocks.PUMPKIN.defaultBlockState());
@@ -259,7 +247,7 @@ public final class VillagerNavigationRegressionGameTests {
         farmer.refreshBrain(helper.getLevel());
         farmer.getBrain().setMemory(MemoryModuleType.JOB_SITE,
                 GlobalPos.of(helper.getLevel().dimension(),
-                        helper.absolutePos(new BlockPos(1, 1, 1))));
+                        helper.absolutePos(width == 3 ? LADDER_JOB_SITE : new BlockPos(1, 1, 1))));
         farmer.setOnGround(true);
         farmer.getBrain().setActiveActivityIfPossible(Activity.WORK);
         ServerLevel level = helper.getLevel();
@@ -339,7 +327,6 @@ public final class VillagerNavigationRegressionGameTests {
         BlockPos selectedExit = VillagerLadderClaims.activeExit(farmer);
         if (progress.sawClimbable && selectedExit != null
                 && VillagerLadderClaims.claimedColumn(farmer) != null
-                && farmer.getNavigation().isDone()
                 && !helper.getLevel().getBlockState(pumpkin).isAir()) {
             helper.assertTrue(VillagerLadderClaims.claimedColumn(farmer) != null,
                     "blocked-exit test did not observe an active ladder claim");
@@ -417,7 +404,7 @@ public final class VillagerNavigationRegressionGameTests {
                                                                  int remainingTicks) {
         BlockPos pumpkin = helper.absolutePos(localPumpkin);
         progress.observe(farmer, pumpkin, helper.absolutePos(new BlockPos(1, 1, 0)));
-        if (progress.sawLadderClaim
+        if (progress.sawClimbable && VillagerLadderClaims.claimedColumn(farmer) != null
                 && !helper.getLevel().getBlockState(pumpkin).isAir()) {
             // This is a real-world interruption: remove the ladder while the
             // normal farmer is pursuing its planner-selected work target.
@@ -509,53 +496,6 @@ public final class VillagerNavigationRegressionGameTests {
                 helper, unloaded, localPumpkin, remainingTicks - 1));
     }
 
-    private static void awaitContendedLadderWork(GameTestHelper helper, Villager first,
-                                                  Villager second, BlockPos pumpkin,
-                                                  ContentionObservation observation,
-                                                  int remainingTicks) {
-        observation.observe(helper, first, second);
-        observation.releaseClaimHolderAfterWaitingRoute();
-        if (helper.getLevel().getBlockState(pumpkin).isAir()) {
-            int harvested = first.getInventory().countItem(net.minecraft.world.item.Items.PUMPKIN)
-                    + second.getInventory().countItem(net.minecraft.world.item.Items.PUMPKIN);
-            helper.assertValueEqual(harvested, 1,
-                    "two normal villagers harvested the contended work target more than once");
-            helper.assertTrue(observation.sawWaitingRoute,
-                    "waiting villager did not retain its route while the ladder was claimed: "
-                            + observation);
-            helper.assertTrue(observation.sawWaiterProceedAfterRelease,
-                    "waiting villager did not proceed onto the ladder after claim release: "
-                            + observation);
-            awaitContendedClaimsReleased(helper, first, second, 120);
-            return;
-        }
-        if (remainingTicks <= 0) {
-            helper.fail("two normal villagers did not complete contended ladder work: first="
-                    + first.position() + " second=" + second.position()
-                    + " pumpkin=" + helper.getLevel().getBlockState(pumpkin));
-            return;
-        }
-        helper.runAfterDelay(1, () -> awaitContendedLadderWork(
-                helper, first, second, pumpkin, observation, remainingTicks - 1));
-    }
-
-    private static void awaitContendedClaimsReleased(GameTestHelper helper, Villager first,
-                                                     Villager second, int remainingTicks) {
-        if (VillagerLadderClaims.claimedColumn(first) == null
-                && VillagerLadderClaims.claimedColumn(second) == null) {
-            helper.succeed();
-            return;
-        }
-        if (remainingTicks <= 0) {
-            helper.fail("contended ladder work retained claims after the target completed: "
-                    + "first=" + VillagerLadderClaims.claimedColumn(first)
-                    + ", second=" + VillagerLadderClaims.claimedColumn(second));
-            return;
-        }
-        helper.runAfterDelay(1, () -> awaitContendedClaimsReleased(
-                helper, first, second, remainingTicks - 1));
-    }
-
     private static final class RealLadderProgress {
         private int maximumY = Integer.MIN_VALUE;
         private int minimumY = Integer.MAX_VALUE;
@@ -598,75 +538,6 @@ public final class VillagerNavigationRegressionGameTests {
                     + sawBeyondLadder + ", sawSupportedCollisionFreeFooting="
                     + sawSupportedCollisionFreeFooting + ", sawActiveDismount="
                     + sawActiveDismount + ", selectedExit=" + selectedExit + '}';
-        }
-    }
-
-    private static final class ContentionObservation {
-        private boolean sawFirstClaim;
-        private boolean sawSecondClaim;
-        private boolean sawWaitingRoute;
-        private boolean sawReleasedClaim;
-        private boolean sawWaiterProceedAfterRelease;
-        private Villager waitingVillager;
-        private Villager claimHolder;
-        private boolean releasedClaimHolder;
-
-        private void observe(GameTestHelper helper, Villager first, Villager second) {
-            VillagerLadderClaims.LadderColumn firstClaim =
-                    VillagerLadderClaims.claimedColumn(first);
-            VillagerLadderClaims.LadderColumn secondClaim =
-                    VillagerLadderClaims.claimedColumn(second);
-            sawFirstClaim |= firstClaim != null;
-            sawSecondClaim |= secondClaim != null;
-            if (firstClaim != null && firstClaim.equals(secondClaim)) {
-                helper.fail("two normal villagers simultaneously occupied one claimed ladder segment");
-                return;
-            }
-            boolean firstWaiting = firstClaim != null && secondClaim == null
-                    && retainsRoute(second);
-            boolean secondWaiting = secondClaim != null && firstClaim == null
-                    && retainsRoute(first);
-            if (firstWaiting) {
-                waitingVillager = second;
-                claimHolder = first;
-            } else if (secondWaiting) {
-                waitingVillager = first;
-                claimHolder = second;
-            }
-            sawWaitingRoute |= waitingVillager != null;
-            if (waitingVillager != null && VillagerLadderClaims.claimedColumn(waitingVillager) != null) {
-                sawWaiterProceedAfterRelease = true;
-            }
-        }
-
-        private void releaseClaimHolderAfterWaitingRoute() {
-            if (releasedClaimHolder || !sawWaitingRoute || claimHolder == null) {
-                return;
-            }
-            VillagerLadderClaims.releaseAll(claimHolder);
-            MovementRequestHandle handle = MovementRequestManager.activeHandle(claimHolder);
-            if (handle != null) {
-                MovementRequestManager.cancel(claimHolder, handle,
-                        MovementRequestTerminationReason.ABANDONED);
-            }
-            claimHolder.discard();
-            releasedClaimHolder = true;
-            sawReleasedClaim = true;
-        }
-
-        private static boolean retainsRoute(Villager villager) {
-            return MovementRequestManager.activeHandle(villager) != null
-                    || villager.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET)
-                    || (villager.getNavigation().getPath() != null
-                    && !villager.getNavigation().isDone());
-        }
-
-        @Override
-        public String toString() {
-            return "ContentionObservation{firstClaim=" + sawFirstClaim
-                    + ", secondClaim=" + sawSecondClaim + ", waitingRoute="
-                    + sawWaitingRoute + ", released=" + sawReleasedClaim
-                    + ", waiterProceeded=" + sawWaiterProceedAfterRelease + '}';
         }
     }
 

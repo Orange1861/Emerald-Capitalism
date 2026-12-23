@@ -19,6 +19,8 @@ public final class VillagerLadderClaims {
     private static final int MAX_PURGE_VISITS = 64;
     private static final Map<LadderColumn, Villager> CLAIMS = new ConcurrentHashMap<>();
     private static final Map<Villager, BlockPos> ACTIVE_EXITS = new WeakHashMap<>();
+    /** Where each villager last finished a climb; a climb is too short for a sampled report to see. */
+    private static final Map<Villager, BlockPos> LAST_EXITS = new WeakHashMap<>();
     private static Iterator<Map.Entry<LadderColumn, Villager>> purgeIterator;
 
     private VillagerLadderClaims() {
@@ -78,6 +80,7 @@ public final class VillagerLadderClaims {
         Objects.requireNonNull(villager, "villager");
         CLAIMS.values().removeIf(owner -> owner == villager);
         ACTIVE_EXITS.remove(villager);
+        LAST_EXITS.remove(villager);
     }
 
     /** Records the validated route exit for diagnostics and traversal tests. */
@@ -95,6 +98,19 @@ public final class VillagerLadderClaims {
     public static BlockPos activeExit(Villager villager) {
         Objects.requireNonNull(villager, "villager");
         return ACTIVE_EXITS.get(villager);
+    }
+
+    /** Records where a climb ended, whether at a side exit or partway up the column. */
+    public static void recordExit(Villager villager, BlockPos feet) {
+        Objects.requireNonNull(villager, "villager");
+        Objects.requireNonNull(feet, "feet");
+        LAST_EXITS.put(villager, feet.immutable());
+    }
+
+    /** Where this villager last finished a climb, or null. For diagnostic reports. */
+    public static BlockPos lastExit(Villager villager) {
+        Objects.requireNonNull(villager, "villager");
+        return LAST_EXITS.get(villager);
     }
 
     /** Returns whether this exact cached segment is still owned by the villager. */
@@ -128,12 +144,14 @@ public final class VillagerLadderClaims {
         Objects.requireNonNull(dimension, "dimension");
         CLAIMS.keySet().removeIf(column -> column.dimension().equals(dimension));
         ACTIVE_EXITS.entrySet().removeIf(entry -> entry.getKey().level().dimension().equals(dimension));
+        LAST_EXITS.entrySet().removeIf(entry -> entry.getKey().level().dimension().equals(dimension));
         purgeIterator = null;
     }
 
     public static void clear() {
         CLAIMS.clear();
         ACTIVE_EXITS.clear();
+        LAST_EXITS.clear();
         purgeIterator = null;
     }
 
@@ -177,8 +195,9 @@ public final class VillagerLadderClaims {
 
     private static boolean isStale(LadderColumn column, Villager owner) {
         BlockPos pos = owner.blockPosition();
+        // An owner beside the column is stepping into it or off it.
         return !owner.isAlive() || !owner.level().dimension().equals(column.dimension())
-                || pos.getX() != column.x() || pos.getZ() != column.z()
-                || pos.getY() < column.minY() - 1 || pos.getY() > column.maxY() + 1;
+                || Math.abs(pos.getX() - column.x()) > 1 || Math.abs(pos.getZ() - column.z()) > 1
+                || pos.getY() < column.minY() - 1 || pos.getY() > column.maxY() + 2;
     }
 }

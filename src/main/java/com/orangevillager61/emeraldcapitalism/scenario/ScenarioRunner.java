@@ -62,6 +62,7 @@ public final class ScenarioRunner {
         builders.put(BeggingScene.UNREACHABLE_ID, (level, origin) ->
                 new BeggingScene(BeggingScene.UNREACHABLE_ID, level, origin));
         builders.put(WantedItemScene.ID, WantedItemScene::new);
+        builders.put(RouteCapabilityScene.ID, RouteCapabilityScene::new);
         return builders;
     }
 
@@ -157,7 +158,11 @@ public final class ScenarioRunner {
     @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
         Scenario scene = active;
-        if (scene == null || scene.level().getGameTime() % OBSERVE_INTERVAL_TICKS != 0L) {
+        if (scene == null) {
+            return;
+        }
+        scene.everyTick();
+        if (scene.level().getGameTime() % OBSERVE_INTERVAL_TICKS != 0L) {
             return;
         }
         scene.observe();

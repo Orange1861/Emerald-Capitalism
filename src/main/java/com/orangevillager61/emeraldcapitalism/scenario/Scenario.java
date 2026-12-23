@@ -40,6 +40,10 @@ public interface Scenario {
     @Nullable
     String action(String id, @Nullable Player player);
 
+    /** An external event waiting for its moment; the runner calls it every tick. */
+    default void everyTick() {
+    }
+
     /** Samples the scene once; the runner calls it every 20 ticks. */
     void observe();
 

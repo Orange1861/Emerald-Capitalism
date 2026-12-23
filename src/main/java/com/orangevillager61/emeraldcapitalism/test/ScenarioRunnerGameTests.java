@@ -264,6 +264,18 @@ public final class ScenarioRunnerGameTests {
                 new Step("farmer", "drop")), "unreachable", "near", "path", "rejected", "full", "farmer");
     }
 
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_route_capabilities", timeoutTicks = 20_000)
+    public static void routeCapabilitySceneGetsEveryVillagerThrough(GameTestHelper helper) {
+        runJobScene(helper, "route_capabilities_manual", List.of(
+                new Step("ready", "door"), new Step("door", "gate"), new Step("gate_opened", "close_gate"),
+                new Step("gate", "obstacle"), new Step("obstacle", "short_ladder"),
+                new Step("short_ladder", "tall_ladder"), new Step("tall_ladder", "descent"),
+                new Step("descent", "invalid_exit"), new Step("descent", "invalidate_exit"),
+                new Step("invalid_exit", "contention")),
+                "contention", "door", "gate", "obstacle", "short_ladder", "tall_ladder", "descent",
+                "invalid_exit", "exit_blocked");
+    }
+
     @GameTest(template = "empty_20x3x20", batch = "ecap_scenario_begging_reachable", timeoutTicks = 4_000)
     public static void beggingSceneSharesFoodOnce(GameTestHelper helper) {
         runJobScene(helper, "begging_reachable", List.of(), "once", "tried", "transferred");

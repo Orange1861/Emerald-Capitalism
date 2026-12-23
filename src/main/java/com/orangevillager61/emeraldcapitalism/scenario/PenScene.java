@@ -41,7 +41,7 @@ import java.util.function.BooleanSupplier;
  * The shared frame of a scene built inside a 20x20 glass pen that is its own mod village: held
  * villagers, timed checkpoints judged from the world, and cleanup. Callers: the scenes
  * {@link BankerScene}, {@link LumberjackTreeScene}, {@link LumberjackFurnaceScene},
- * {@link FearScene}, {@link BeggingScene}, and {@link WantedItemScene}.
+ * {@link FearScene}, {@link BeggingScene}, {@link WantedItemScene}, and {@link RouteCapabilityScene}.
  */
 abstract class PenScene implements Scenario {
 

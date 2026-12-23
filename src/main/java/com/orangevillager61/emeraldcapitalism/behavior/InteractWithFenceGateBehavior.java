@@ -88,7 +88,13 @@ public class InteractWithFenceGateBehavior extends Behavior<Mob> {
     public InteractWithFenceGateBehavior() {
         super(Map.of(
                 MemoryModuleType.PATH, MemoryStatus.VALUE_PRESENT
-        ), 1, 100);
+        ));
+    }
+
+    /** Runs as long as there is a path; stopping partway would shut a gate on its own user. */
+    @Override
+    protected boolean timedOut(long gameTime) {
+        return false;
     }
 
     @Override

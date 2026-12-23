@@ -222,13 +222,19 @@
       "side": "server",
       "auditMode": "gametest",
       "mixins": ["VillagerClimbMixin"],
-      "invariant": "A villager follows the vertical direction required by its ladder path, walks one block clear at the top, claims one ladder column at a time, and releases the claim when traversal ends or is disabled.",
+      "invariant": "A villager follows the ladders on its planned route in the direction and to the exit the route names, holds one ladder column at a time until it is out of it, and releases the claim when traversal ends or is disabled.",
       "tests": [
         "mixinauditinvariantgametests.villagerclimbsinstalledladderpath",
-        "mixinauditinvariantgametests.villagerkeepsladderpathwhilewaitingforanotherclimber"
+        "mixinauditinvariantgametests.villagerkeepsladderpathwhilewaitingforanotherclimber",
+        "routecapabilitygametests.villagerclimbsashortladder",
+        "routecapabilitygametests.villagerdescendsatallladder",
+        "routecapabilitygametests.villagerleavesaladderpartwayup",
+        "routecapabilitygametests.villagerwalksoutofaladderfootthroughalowdoorway",
+        "routecapabilitygametests.villagerdescendsintoalowdoorway",
+        "routecapabilitygametests.twovillagerspasseachotherononeladder"
       ],
       "target": "net.minecraft.world.entity.npc.Villager#customServerAiStep",
-      "injectionPoint": "TAIL; apply climb velocity and ladder-claim lifecycle after the brain AI tick",
+      "injectionPoint": "TAIL; tick the villager's ladder traversal after the brain AI tick",
       "supportedEventAlternative": "No supported event runs after this private villager AI step with access to the current path and entity movement."
     },
     {
