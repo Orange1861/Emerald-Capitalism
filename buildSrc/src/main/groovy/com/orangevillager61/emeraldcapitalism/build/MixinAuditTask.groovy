@@ -424,7 +424,9 @@ abstract class MixinAuditTask extends DefaultTask {
         return tests
     }
 
-    private List<String> buildClasspath(Path repository, Path buildRoot) {
+    // Instance methods must not be private: Gradle runs the task as a generated
+    // subclass, and Groovy's dynamic dispatch can then fail to find them.
+    protected List<String> buildClasspath(Path repository, Path buildRoot) {
         List<String> classpath = [
                 buildRoot.resolve('classes/java/main').toString(),
                 repository.resolve('core/build/classes/java/main').toString(),
@@ -567,7 +569,7 @@ abstract class MixinAuditTask extends DefaultTask {
         diagnosticPath
     }
 
-    private void writeFailureDiagnostic(Path reportRoot, Path repository, Path buildRoot,
+    protected void writeFailureDiagnostic(Path reportRoot, Path repository, Path buildRoot,
                                         String stage, Throwable failure) {
         if (reportRoot == null) {
             logger.error("Mixin audit failed during ${stage}; no report directory was available", failure)
@@ -590,7 +592,7 @@ abstract class MixinAuditTask extends DefaultTask {
         }
     }
 
-    private String targetValue(Path buildRoot) {
+    protected String targetValue(Path buildRoot) {
         try {
             String configured = targetVersion.getOrNull()
             if (configured?.trim()) {
@@ -602,7 +604,7 @@ abstract class MixinAuditTask extends DefaultTask {
         buildRoot?.parent?.fileName?.toString() ?: 'unknown'
     }
 
-    private String safeGitCommit(Path repository) {
+    protected String safeGitCommit(Path repository) {
         if (repository == null) {
             return null
         }
@@ -613,7 +615,7 @@ abstract class MixinAuditTask extends DefaultTask {
         }
     }
 
-    private String safeJavaVersion() {
+    protected String safeJavaVersion() {
         try {
             return readJavaVersion()
         } catch (Throwable ignored) {
@@ -633,7 +635,7 @@ abstract class MixinAuditTask extends DefaultTask {
         output
     }
 
-    private String readJavaVersion() {
+    protected String readJavaVersion() {
         Process process = new ProcessBuilder(javaExecutable.get(), '-version')
                 .redirectErrorStream(true)
                 .start()

@@ -139,7 +139,7 @@ tasks.register('auditMixins', MixinAuditTask) {
     description = 'Validates and subtractively audits every configured mixin in isolated GameTest JVMs.'
     dependsOn tasks.named('classes')
     dependsOn tasks.named('createMinecraftArtifacts')
-    dependsOn tasks.named('prepareGameTestServer')
+    dependsOn tasks.named('prepareGameTestServerRun')
     notCompatibleWithConfigurationCache('The task intentionally launches a sequential matrix of isolated JVMs.')
 
     repositoryDirectory.set(rootProject.layout.projectDirectory)
