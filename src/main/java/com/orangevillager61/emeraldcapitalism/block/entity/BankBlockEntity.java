@@ -92,9 +92,6 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
     /** Safety bound for the durable list of bank chest locations. */
     public static final int MAX_TRACKED_CHEST_LOCATIONS = 4096;
 
-    /** Bounds distinct item-component templates retained by the capacity memo. */
-    private static final int MAX_CAPACITY_CACHE_ENTRIES = 64;
-
     /** Vanilla chest recipe cost in plank-equivalents. */
     public static final int PLANKS_PER_VANILLA_CHEST = 8;
 
@@ -122,20 +119,8 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
     private boolean lumberjackDeliveriesEnabled = true;
     private boolean attackAllPlayers;
 
-    /**
-     * Cached emerald-chest positions inside the search volume, in insertion order.
-     * Insertion order is used as the "registration order" for chest deposit.
-     */
-    private final LinkedHashSet<BlockPos> cachedChestPositions = new LinkedHashSet<>();
-    private final Map<BlockPos, EmeraldChestBlockEntity.StoredCounts> cachedChestTotals = new HashMap<>();
-    /** Item-level chest totals used by AI and market queries without rescanning slots. */
-    private final Map<Item, Integer> cachedChestItemTotals = new HashMap<>();
-    private int cachedChestLogCount;
-    private int cachedChestCoalCount;
-    private int cachedChestEmeraldValue;
-    private long inventoryRevision;
-    private long capacityCacheRevision = Long.MIN_VALUE;
-    private final List<CapacityCacheEntry> capacityCache = new ArrayList<>();
+    /** Chest contents and aggregate totals, rebuilt from the world. */
+    private final BankStorageCache storage = new BankStorageCache();
     private long missingChestCountTick = Long.MIN_VALUE;
     private int cachedMissingChestCount;
     /** Durable chest locations retained when a bank chest is broken or missing. */
@@ -145,27 +130,10 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
     @Nullable
     private BlockPos closestEmeraldProcessorPos;
 
-    private int totalEmeraldCount = 0;
-    private int totalEmeraldBlockCount = 0;
-    private int totalEmeraldOreCount = 0;
-    private int totalPumpkinCount = 0;
-    private int totalWheatCount = 0;
-    private int totalBreadCount = 0;
-    private int totalCoalCount = 0;
-    private int totalEmeraldGreenDyeCount = 0;
-    /** Plank-equivalent stock: one log contributes four planks. */
-    private int totalPlankCount = 0;
-    /** Number of aggregate inventory refreshes, exposed for bounded performance diagnostics. */
-    private long inventoryTotalsRefreshCount;
-
     private long nextFullScanTick = Long.MIN_VALUE;
     private long nextVerifyTick = Long.MIN_VALUE;
     private boolean chestCacheDirty = true;
     private boolean processorCacheDirty = true;
-    /** True when aggregate totals need one event-batched refresh. */
-    private boolean inventoryTotalsDirty = true;
-    /** True when a chest content/structure change invalidates capacity answers. */
-    private boolean chestStorageDirty = true;
 
     /** Server-side close deadlines for Emerald Chests opened by smith transfers. */
     private final Map<BlockPos, Long> transferChestCloseTicks = new HashMap<>();
@@ -615,14 +583,14 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
             entity.chestCacheDirty = false;
             entity.processorCacheDirty = false;
             entity.nextFullScanTick = gameTime + FULL_SCAN_INTERVAL;
-        } else if (entity.inventoryTotalsDirty) {
+        } else if (entity.storage.totalsDirty()) {
             if (!PerformanceTimingCounters.isDetailedTimingEnabled()) {
                 PerformanceTimingCounters.recordEvent(
                         PerformanceTimingCounters.Operation.BANK_INVENTORY_TOTAL_REFRESH);
             }
             PerformanceTimingCounters.measure(
                     PerformanceTimingCounters.Operation.BANK_INVENTORY_TOTAL_REFRESH,
-                    () -> entity.refreshInventoryTotals(serverLevel, entity.chestStorageDirty));
+                    () -> entity.refreshInventoryTotals(serverLevel, entity.storage.chestStorageDirty()));
         }
         if (gameTime >= entity.nextVerifyTick) {
             entity.verifyCachedChests(serverLevel);
@@ -671,9 +639,10 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
                 if (structuralChange) {
                     bank.chestCacheDirty = true;
                     bank.processorCacheDirty = true;
-                    bank.chestStorageDirty = true;
+                    bank.storage.markChestStorageDirty();
+                } else {
+                    bank.storage.markTotalsDirty();
                 }
-                bank.inventoryTotalsDirty = true;
                 if (structuralChange) {
                     bank.missingChestCountTick = Long.MIN_VALUE;
                 }
@@ -838,7 +807,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
      */
     private void distributeEmeraldsToChests(ServerLevel level, int amount) {
         int remaining = amount;
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             if (remaining <= 0) break;
             BlockEntity be = getLoadedBlockEntity(level, chestPos);
             if (be instanceof EmeraldChestBlockEntity chest) {
@@ -857,7 +826,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
     public int getEmeraldStorageCapacity(ServerLevel level) {
         ensureInventoryTotalsCurrent(level);
         long capacity = 0;
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             BlockEntity be = getLoadedBlockEntity(level, chestPos);
             if (!(be instanceof EmeraldChestBlockEntity chest)) {
                 continue;
@@ -891,7 +860,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
         int remaining = amount;
         int surplus = 0;
         Map<BlockPos, Map<Integer, ItemStack>> originalSlots = new HashMap<>();
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             if (remaining <= 0) break;
             BlockEntity be = getLoadedBlockEntity(level, chestPos);
             if (be instanceof EmeraldChestBlockEntity chest) {
@@ -972,7 +941,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
             ServerLevel level, int amount,
             Map<BlockPos, Map<Integer, ItemStack>> originalSlots) {
         int remaining = amount;
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             if (remaining <= 0) {
                 break;
             }
@@ -1078,7 +1047,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
         }
 
         int available = 0;
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             BlockEntity be = getLoadedBlockEntity(level, chestPos);
             if (!(be instanceof EmeraldChestBlockEntity chest)) {
                 continue;
@@ -1102,7 +1071,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
         }
 
         int remaining = amount;
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             if (remaining <= 0) {
                 break;
             }
@@ -1167,7 +1136,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
     /** Withdraws ordinary stocked Emerald Chest items without touching repair reserves. */
     private ItemStack withdrawEmeraldChestItems(ServerLevel level, int amount) {
         int available = 0;
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             if (!(getLoadedBlockEntity(level, chestPos) instanceof EmeraldChestBlockEntity chest)) {
                 continue;
             }
@@ -1209,7 +1178,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
         }
 
         int available = 0;
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             if (!(getLoadedBlockEntity(level, chestPos) instanceof EmeraldChestBlockEntity chest)) {
                 continue;
             }
@@ -1234,7 +1203,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
         }
 
         int remaining = amount;
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             if (remaining <= 0) {
                 break;
             }
@@ -1270,7 +1239,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
     private ItemStack withdrawExactMatchingItem(ServerLevel level, Item resultItem, int amount,
                                                 Predicate<ItemStack> matches) {
         int available = 0;
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             BlockEntity be = getLoadedBlockEntity(level, chestPos);
             if (!(be instanceof EmeraldChestBlockEntity chest)) continue;
             for (int slot = 0; slot < chest.getContainerSize(); slot++) {
@@ -1287,7 +1256,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
         }
 
         int remaining = amount;
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             if (remaining <= 0) break;
             BlockEntity be = getLoadedBlockEntity(level, chestPos);
             if (!(be instanceof EmeraldChestBlockEntity chest)) continue;
@@ -1322,7 +1291,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
 
         int remaining = maxAmount;
         ItemStack extracted = ItemStack.EMPTY;
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             if (remaining <= 0) break;
             BlockEntity be = getLoadedBlockEntity(level, chestPos);
             if (!(be instanceof EmeraldChestBlockEntity chest)) continue;
@@ -1363,7 +1332,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
 
         int remaining = source.getCount();
         Map<BlockPos, Map<Integer, ItemStack>> originalSlots = new HashMap<>();
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             if (remaining <= 0) break;
             BlockEntity be = getLoadedBlockEntity(level, chestPos);
             if (!(be instanceof EmeraldChestBlockEntity chest)) continue;
@@ -1408,18 +1377,13 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
         Objects.requireNonNull(level, "level");
         Objects.requireNonNull(template, "template");
         ensureInventoryTotalsCurrent(level);
-        if (capacityCacheRevision != inventoryRevision) {
-            capacityCache.clear();
-            capacityCacheRevision = inventoryRevision;
-        }
-        for (CapacityCacheEntry entry : capacityCache) {
-            if (ItemStack.isSameItemSameComponents(entry.template(), template)) {
-                return entry.capacity();
-            }
+        Integer cached = storage.cachedCapacity(template);
+        if (cached != null) {
+            return cached;
         }
 
         int capacity = 0;
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             BlockEntity be = getLoadedBlockEntity(level, chestPos);
             if (!(be instanceof EmeraldChestBlockEntity chest)) continue;
             for (int slot = 0; slot < chest.getContainerSize(); slot++) {
@@ -1431,9 +1395,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
                 }
             }
         }
-        if (capacityCache.size() < MAX_CAPACITY_CACHE_ENTRIES) {
-            capacityCache.add(new CapacityCacheEntry(template.copy(), capacity));
-        }
+        storage.rememberCapacity(template, capacity);
         return capacity;
     }
 
@@ -1594,7 +1556,8 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
     /** Returns the target emerald-golem count based on physical chest reserves. */
     public int getExpectedEmeraldGolemCount() {
         ensureInventoryTotalsCurrent();
-        return manualTargets ? emeraldGolemTarget : EmeraldGolemCalculator.calculate(totalEmeraldCount);
+        return manualTargets ? emeraldGolemTarget
+                : EmeraldGolemCalculator.calculate(storage.totalEmeraldCount());
     }
 
     public boolean hasManualTargets() {
@@ -1688,7 +1651,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
     /** Returns the coal-and-charcoal reserve target for this bank. */
     public int getCoalTarget() {
         ensureInventoryTotalsCurrent();
-        return BankTargets.coalTarget(totalEmeraldOreCount);
+        return BankTargets.coalTarget(storage.totalEmeraldOreCount());
     }
 
     /** Returns the plank-equivalent target for this bank's village. */
@@ -1750,7 +1713,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
     /** Returns whether a linked chest currently contains at least one matching item. */
     public boolean hasStoredItem(ServerLevel level, Item item) {
         ensureInventoryTotalsCurrent(level);
-        return cachedChestItemTotals.getOrDefault(item, 0) > 0;
+        return storage.chestItemStock(item) > 0;
     }
 
     public boolean isEmployee(UUID villagerId) {
@@ -1907,8 +1870,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
 
     private void fullScan(ServerLevel level) {
         unlinkCachedChests(level);
-        cachedChestPositions.clear();
-        cachedChestTotals.clear();
+        storage.clearChests();
         missingChestCountTick = Long.MIN_VALUE;
         BlockPos closestProcessor = null;
         double closestProcessorDistance = Double.MAX_VALUE;
@@ -1931,8 +1893,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
                 BlockEntity blockEntity = getLoadedBlockEntity(level, candidate);
                 if (blockEntity instanceof EmeraldChestBlockEntity chest) {
                     BlockPos immutablePos = candidate.immutable();
-                    cachedChestPositions.add(immutablePos);
-                    cachedChestTotals.put(immutablePos, chest.getStoredCounts());
+                    storage.putChest(immutablePos, chest.getStoredCounts());
                     if (trackedChestPositions.size() < MAX_TRACKED_CHEST_LOCATIONS) {
                         trackedLocationsChanged |= trackedChestPositions.add(immutablePos);
                     }
@@ -1958,17 +1919,12 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
 
     private void verifyCachedChests(ServerLevel level) {
         missingChestCountTick = Long.MIN_VALUE;
-        boolean removed = cachedChestPositions.removeIf(pos -> {
+        boolean removed = storage.removeChestsIf(pos -> {
             BlockState state = getLoadedBlockState(level, pos);
-            if (state == null || state.is(ECAPBlocks.EMERALD_CHEST.get())) {
-                return false;
-            }
-            cachedChestTotals.remove(pos);
-            return true;
+            return state != null && !state.is(ECAPBlocks.EMERALD_CHEST.get());
         });
         if (removed) {
-            chestStorageDirty = true;
-            inventoryTotalsDirty = true;
+            storage.markChestStorageDirty();
         }
         BlockState composterState = composterPos == null
                 ? null : BankEmployeeLookup.getLoadedBlockState(level, composterPos);
@@ -1982,7 +1938,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
                 && !processorState.is(ECAPBlocks.EMERALD_ORE_PROCESSOR.get())) {
             closestEmeraldProcessorPos = null;
             processorCacheDirty = true;
-            inventoryTotalsDirty = true;
+            storage.markTotalsDirty();
         }
         if (removed) {
             setChanged();
@@ -1999,14 +1955,14 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
             chestCacheDirty = false;
             processorCacheDirty = false;
             nextFullScanTick = level.getGameTime() + FULL_SCAN_INTERVAL;
-        } else if (inventoryTotalsDirty) {
+        } else if (storage.totalsDirty()) {
             if (!PerformanceTimingCounters.isDetailedTimingEnabled()) {
                 PerformanceTimingCounters.recordEvent(
                         PerformanceTimingCounters.Operation.BANK_INVENTORY_TOTAL_REFRESH);
             }
             PerformanceTimingCounters.measure(
                     PerformanceTimingCounters.Operation.BANK_INVENTORY_TOTAL_REFRESH,
-                    () -> refreshInventoryTotals(level, chestStorageDirty));
+                    () -> refreshInventoryTotals(level, storage.chestStorageDirty()));
         }
     }
 
@@ -2021,104 +1977,12 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
         refreshInventoryTotals(level, true);
     }
 
-    /**
-     * Rebuilds aggregate totals. Processor-only updates do not invalidate chest
-     * capacity answers, so they can use {@code invalidateCapacity=false}.
-     */
     private void refreshInventoryTotals(ServerLevel level, boolean invalidateCapacity) {
-        inventoryTotalsRefreshCount++;
-        if (invalidateCapacity) {
-            inventoryRevision++;
-            capacityCache.clear();
-            capacityCacheRevision = inventoryRevision;
-            chestStorageDirty = false;
-        }
-        inventoryTotalsDirty = false;
-        cachedChestItemTotals.clear();
-        cachedChestLogCount = 0;
-        cachedChestCoalCount = 0;
-        cachedChestEmeraldValue = 0;
-
-        InventoryTotals totals = new InventoryTotals();
-        for (EmeraldChestBlockEntity.StoredCounts counts : cachedChestTotals.values()) {
-            totals.add(counts);
-            cachedChestEmeraldValue = Math.addExact(cachedChestEmeraldValue, counts.emeraldValue());
-            cachedChestLogCount = Math.addExact(cachedChestLogCount, counts.logs());
-            cachedChestCoalCount = Math.addExact(cachedChestCoalCount, counts.coal());
-            for (Map.Entry<Item, Integer> entry : counts.itemCounts().entrySet()) {
-                cachedChestItemTotals.merge(entry.getKey(), entry.getValue(), Math::addExact);
-            }
-        }
-        if (closestEmeraldProcessorPos != null
+        EmeraldOreProcessorBlockEntity processor = closestEmeraldProcessorPos != null
                 && getLoadedBlockEntity(level, closestEmeraldProcessorPos)
-                instanceof EmeraldOreProcessorBlockEntity processor) {
-            for (int slot = 0; slot < processor.getContainerSize(); slot++) {
-                totals.add(processor.getItem(slot));
-            }
-        }
-        if (totals.emeraldValue != totalEmeraldCount || totals.emeraldBlocks != totalEmeraldBlockCount
-                || totals.emeraldOre != totalEmeraldOreCount
-                || totals.pumpkins != totalPumpkinCount || totals.wheat != totalWheatCount
-                || totals.bread != totalBreadCount || totals.coal != totalCoalCount
-                || totals.emeraldGreenDye != totalEmeraldGreenDyeCount
-                || totals.plankEquivalent != totalPlankCount) {
-            totalEmeraldCount = totals.emeraldValue;
-            totalEmeraldBlockCount = totals.emeraldBlocks;
-            totalEmeraldOreCount = totals.emeraldOre;
-            totalPumpkinCount = totals.pumpkins;
-            totalWheatCount = totals.wheat;
-            totalBreadCount = totals.bread;
-            totalCoalCount = totals.coal;
-            totalEmeraldGreenDyeCount = totals.emeraldGreenDye;
-            totalPlankCount = totals.plankEquivalent;
+                instanceof EmeraldOreProcessorBlockEntity loaded ? loaded : null;
+        if (storage.rebuild(processor, invalidateCapacity)) {
             setChanged();
-        }
-    }
-
-    private record CapacityCacheEntry(ItemStack template, int capacity) {
-    }
-
-    /** Mutable accumulator used to combine chest snapshots with processor slots. */
-    private static final class InventoryTotals {
-        private int emeraldValue;
-        private int emeraldBlocks;
-        private int emeraldOre;
-        private int pumpkins;
-        private int wheat;
-        private int bread;
-        private int coal;
-        private int emeraldGreenDye;
-        private int plankEquivalent;
-
-        private void add(EmeraldChestBlockEntity.StoredCounts counts) {
-            emeraldValue += counts.emeraldValue();
-            emeraldBlocks += counts.emeraldBlocks();
-            emeraldOre += counts.emeraldOre();
-            pumpkins += counts.pumpkins();
-            wheat += counts.wheat();
-            bread += counts.bread();
-            coal += counts.coal();
-            emeraldGreenDye += counts.emeraldGreenDye();
-            plankEquivalent += counts.plankEquivalent();
-        }
-
-        private void add(ItemStack stack) {
-            int count = stack.getCount();
-            if (stack.is(Items.EMERALD)) {
-                emeraldValue += count;
-            } else if (stack.is(Items.EMERALD_BLOCK)) {
-                emeraldBlocks += count;
-                emeraldValue += count * 9;
-            } else if (stack.is(Items.EMERALD_ORE) || stack.is(Items.DEEPSLATE_EMERALD_ORE)) {
-                emeraldOre += count;
-            }
-            if (stack.is(Items.PUMPKIN)) pumpkins += count;
-            if (stack.is(Items.WHEAT)) wheat += count;
-            if (stack.is(Items.BREAD)) bread += count;
-            if (stack.is(ItemTags.COALS)) coal += count;
-            if (stack.is(ECAPItems.EMERALD_GREEN_DYE.get())) emeraldGreenDye += count;
-            if (stack.is(ItemTags.PLANKS)) plankEquivalent += count;
-            if (stack.is(ItemTags.LOGS)) plankEquivalent += count * 4;
         }
     }
 
@@ -2215,11 +2079,11 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
 
     /** Returns an unmodifiable, insertion-ordered view of the cached emerald-chest positions. */
     public Set<BlockPos> getCachedChestPositions() {
-        return Collections.unmodifiableSet(cachedChestPositions);
+        return storage.chestPositions();
     }
 
     public int getChestCount() {
-        return cachedChestPositions.size();
+        return storage.chestPositions().size();
     }
 
     /** Returns all durable emerald-chest locations, including currently missing ones. */
@@ -2341,8 +2205,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
                 continue;
             }
             BlockPos immutablePos = chestPos.immutable();
-            cachedChestPositions.add(immutablePos);
-            cachedChestTotals.put(immutablePos, chest.getStoredCounts());
+            storage.putChest(immutablePos, chest.getStoredCounts());
             chest.linkBank(worldPosition);
             preparedEmeraldChestCount--;
             missingChestCountTick = Long.MIN_VALUE;
@@ -2361,7 +2224,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
 
     public int getTotalEmeraldCount() {
         ensureInventoryTotalsCurrent();
-        return totalEmeraldCount;
+        return storage.totalEmeraldCount();
     }
 
     /**
@@ -2375,60 +2238,60 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
 
     public int getTotalEmeraldBlockCount() {
         ensureInventoryTotalsCurrent();
-        return totalEmeraldBlockCount;
+        return storage.totalEmeraldBlockCount();
     }
 
     public int getTotalEmeraldOreCount() {
         ensureInventoryTotalsCurrent();
-        return totalEmeraldOreCount;
+        return storage.totalEmeraldOreCount();
     }
 
     public int getTotalPumpkinCount() {
         ensureInventoryTotalsCurrent();
-        return totalPumpkinCount;
+        return storage.totalPumpkinCount();
     }
 
     public int getTotalWheatCount() {
         ensureInventoryTotalsCurrent();
-        return totalWheatCount;
+        return storage.totalWheatCount();
     }
 
     public int getTotalBreadCount() {
         ensureInventoryTotalsCurrent();
-        return totalBreadCount;
+        return storage.totalBreadCount();
     }
 
     public int getTotalCoalCount() {
         ensureInventoryTotalsCurrent();
-        return totalCoalCount;
+        return storage.totalCoalCount();
     }
 
     public int getTotalEmeraldGreenDyeCount() {
         ensureInventoryTotalsCurrent();
-        return totalEmeraldGreenDyeCount;
+        return storage.totalEmeraldGreenDyeCount();
     }
 
     /** Returns planks plus four times every stored log. */
     public int getTotalPlankCount() {
         ensureInventoryTotalsCurrent();
-        return totalPlankCount;
+        return storage.totalPlankCount();
     }
 
     /** Returns the number of aggregate inventory refreshes performed by this bank. */
     public long getInventoryTotalsRefreshCount() {
-        return inventoryTotalsRefreshCount;
+        return storage.refreshCount();
     }
 
     /** Returns the event-driven cached stock of one market item in linked chests. */
     public int getMarketStock(ServerLevel level, Item item) {
         ensureInventoryTotalsCurrent(level);
         if (isLogMarketItem(item)) {
-            return cachedChestLogCount;
+            return storage.chestLogCount();
         }
         if (isCoalMarketItem(item)) {
-            return cachedChestCoalCount;
+            return storage.chestCoalCount();
         }
-        return cachedChestItemTotals.getOrDefault(item, 0);
+        return storage.chestItemStock(item);
     }
 
     /** The canonical log market item represents all wood-log variants. */
@@ -2444,7 +2307,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
     /** Returns the event-driven cached emerald value in linked chests. */
     public int getLiveEmeraldValue(ServerLevel level) {
         ensureInventoryTotalsCurrent(level);
-        return cachedChestEmeraldValue;
+        return storage.chestEmeraldValue();
     }
 
     /** Returns the population used by population-scaled market demand. */
@@ -2487,8 +2350,8 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
                 // Emerald blocks can be crafted from the bank's raw emerald reserve by
                 // the Emeraldsmith, so this gate must validate the movable emerald
                 // value rather than require four pre-crafted block items.
-                && totalEmeraldCount >= 36
-                && totalPumpkinCount >= 1;
+                && storage.totalEmeraldCount() >= 36
+                && storage.totalPumpkinCount() >= 1;
     }
 
     /** Returns whether the bank can reserve its next Emerald Skrimisher construction. */
@@ -2502,7 +2365,7 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
                 // eight more emeralds, for seventeen emerald-value in total.
                 && getLiveEmeraldValue(level) >= (9
                 + EmeraldOreProcessorBlockEntity.EMERALDS_PER_CHEST)
-                && totalPumpkinCount >= 1
+                && storage.totalPumpkinCount() >= 1
                 && (getMarketStock(level, Items.CHEST) >= 1
                 || getTotalPlankCount() >= PLANKS_PER_VANILLA_CHEST);
     }
@@ -2543,21 +2406,20 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
     /** Receives an inventory mutation from a linked Emerald Chest. */
     void onLinkedChestChanged(BlockPos chestPos, EmeraldChestBlockEntity.StoredCounts counts) {
         BlockPos immutablePos = chestPos.immutable();
-        if (!cachedChestPositions.contains(immutablePos)) {
+        if (!storage.chestPositions().contains(immutablePos)) {
             return;
         }
-        cachedChestTotals.put(immutablePos, counts);
+        storage.putChest(immutablePos, counts);
         if (level instanceof ServerLevel) {
             // Chest and processor mutations are coalesced by the bank ticker;
             // rebuilding every cached total synchronously for each slot write
             // caused an O(banks * linked-chests) same-tick regression.
-            chestStorageDirty = true;
-            inventoryTotalsDirty = true;
+            storage.markChestStorageDirty();
         }
     }
 
     private void unlinkCachedChests(ServerLevel level) {
-        for (BlockPos chestPos : cachedChestPositions) {
+        for (BlockPos chestPos : storage.chestPositions()) {
             if (getLoadedBlockEntity(level, chestPos) instanceof EmeraldChestBlockEntity chest) {
                 chest.unlinkBank(worldPosition);
             }
@@ -2632,18 +2494,8 @@ public class BankBlockEntity extends BlockEntity implements MenuProvider {
 
     /** Resets all values that are derived from the live server world or active work. */
     private void resetDerivedAndTransientStateAfterLoad() {
-        cachedChestPositions.clear();
-        cachedChestTotals.clear();
+        storage.resetAfterLoad();
         closestEmeraldProcessorPos = null;
-        totalEmeraldCount = 0;
-        totalEmeraldBlockCount = 0;
-        totalEmeraldOreCount = 0;
-        totalPumpkinCount = 0;
-        totalWheatCount = 0;
-        totalBreadCount = 0;
-        totalCoalCount = 0;
-        totalEmeraldGreenDyeCount = 0;
-        totalPlankCount = 0;
         nextFullScanTick = Long.MIN_VALUE;
         nextVerifyTick = Long.MIN_VALUE;
         chestCacheDirty = true;
