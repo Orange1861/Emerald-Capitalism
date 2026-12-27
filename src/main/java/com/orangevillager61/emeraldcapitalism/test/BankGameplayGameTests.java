@@ -653,6 +653,7 @@ public final class BankGameplayGameTests {
         lumberjack.refreshBrain(level);
         lumberjack.getBrain().setMemory(MemoryModuleType.JOB_SITE,
                 GlobalPos.of(level.dimension(), sawmillPos));
+        lumberjack.getBrain().setActiveActivityIfPossible(Activity.WORK);
 
         double startZ = lumberjack.getZ();
 
