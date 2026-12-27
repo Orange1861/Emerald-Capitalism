@@ -47,5 +47,3 @@ Complete Villagerspeak language support and re-enable it
 
 Write description by hand
 Take pics
-Make composter smaller
-Less farms
