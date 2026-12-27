@@ -7,6 +7,7 @@ import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
+import java.lang.reflect.Modifier
 import java.util.jar.JarOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -99,6 +100,16 @@ class MixinAuditTaskTest {
         assertEquals('validate Minecraft artifact fingerprint input', diagnostic.stage)
         assertEquals(failure.message, diagnostic.exception.message)
         assertFalse(diagnostic.input.exists)
+    }
+
+    @Test
+    void taskHasNoPrivateInstanceMethods() {
+        List<String> privateMethods = MixinAuditTask.declaredMethods.findAll {
+            !it.synthetic && !it.name.contains('$') &&
+                    Modifier.isPrivate(it.modifiers) && !Modifier.isStatic(it.modifiers)
+        }*.name
+
+        assertEquals([], privateMethods)
     }
 
     private MixinAuditTask configureFixtureTask(boolean createArtifact) {

@@ -68,32 +68,40 @@ tasks.register('verifyTargetSetup') {
     description = 'Resolves this legacy target mappings and verifies its Java toolchain.'
     inputs.file(file('gradle.properties'))
 
+    // Read project state while configuring; the configuration cache does not
+    // allow the action below to reach back into the project.
+    String configuredJavaVersion = java_version
+    String targetMinecraftVersion = minecraft_version
+    String targetMixinLevel = mixinCompatibilityLevel
+    String coordinate = "org.parchmentmc.data:parchment-${parchment_minecraft_version}:${parchment_mappings_version}@zip"
+    String expectedFile = "parchment-${parchment_minecraft_version}-${parchment_mappings_version}.zip"
+    def mappingConfiguration = configurations.detachedConfiguration(dependencies.create(coordinate))
+    mappingConfiguration.transitive = false
+    FileCollection mappingFiles = files(mappingConfiguration)
+    def targetLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(Integer.parseInt(configuredJavaVersion))
+    }
+
     doLast {
-        int configuredJava = Integer.parseInt(java_version)
+        int configuredJava = Integer.parseInt(configuredJavaVersion)
         if (configuredJava != 21) {
-            throw new GradleException("Legacy target ${minecraft_version} must declare java_version=21, found ${configuredJava}")
+            throw new GradleException("Legacy target ${targetMinecraftVersion} must declare java_version=21, found ${configuredJava}")
         }
 
-        String coordinate = "org.parchmentmc.data:parchment-${parchment_minecraft_version}:${parchment_mappings_version}@zip"
-        def mappingConfiguration = configurations.detachedConfiguration(dependencies.create(coordinate))
-        mappingConfiguration.transitive = false
-        Set<File> resolvedMappings = mappingConfiguration.resolve()
-        String expectedFile = "parchment-${parchment_minecraft_version}-${parchment_mappings_version}.zip"
+        Set<File> resolvedMappings = mappingFiles.files
         if (!resolvedMappings.any { it.name == expectedFile }) {
-            throw new GradleException("Parchment mapping did not resolve for ${minecraft_version}: ${coordinate}")
+            throw new GradleException("Parchment mapping did not resolve for ${targetMinecraftVersion}: ${coordinate}")
         }
 
-        def launcher = javaToolchains.launcherFor {
-            languageVersion = JavaLanguageVersion.of(configuredJava)
-        }.get()
+        def launcher = targetLauncher.get()
         if (launcher.metadata.languageVersion.asInt() != configuredJava) {
-            throw new GradleException("Java ${configuredJava} toolchain was not selected for ${minecraft_version}")
+            throw new GradleException("Java ${configuredJava} toolchain was not selected for ${targetMinecraftVersion}")
         }
         String expectedMixinLevel = configuredJava >= 25 ? 'JAVA_25' : 'JAVA_21'
-        if (mixinCompatibilityLevel != expectedMixinLevel) {
-            throw new GradleException("${minecraft_version} must use ${expectedMixinLevel} mixin compatibility, found ${mixinCompatibilityLevel}")
+        if (targetMixinLevel != expectedMixinLevel) {
+            throw new GradleException("${targetMinecraftVersion} must use ${expectedMixinLevel} mixin compatibility, found ${targetMixinLevel}")
         }
-        logger.lifecycle("Verified ${minecraft_version}: ${coordinate} and Java ${configuredJava} (${launcher.metadata.installationPath})")
+        logger.lifecycle("Verified ${targetMinecraftVersion}: ${coordinate} and Java ${configuredJava} (${launcher.metadata.installationPath})")
     }
 }
 
@@ -182,10 +190,8 @@ tasks.register('auditMixins', MixinAuditTask) {
     description = 'Validates and subtractively audits every configured mixin in isolated GameTest JVMs.'
     dependsOn tasks.named('classes')
     dependsOn tasks.named('createMinecraftArtifacts')
-    // The legacy 1.21.1 ModDev setup does not register this preparation task.
-    // Keep the audit task configurable for that target while retaining the
-    // dependency where the task is available.
-    dependsOn tasks.matching { it.name == 'prepareGameTestServer' }
+    // Writes the run argument and classpath files the audit launches from.
+    dependsOn tasks.named('prepareGameTestServerRun')
     notCompatibleWithConfigurationCache('The task intentionally launches a sequential matrix of isolated JVMs.')
 
     repositoryDirectory.set(rootProject.layout.projectDirectory)
