@@ -76,8 +76,9 @@ public final class VillagerLadderTraversal {
         Path path = villager.getNavigation().getPath();
         if (path == null || path.isDone()) {
             release(villager);
-            if (!villager.onGround() && isLadder(villager, villager.blockPosition())) {
-                // Nowhere to go: a hop still pushing would hold it up the ladder.
+            if (isLadder(villager, villager.blockPosition())) {
+                // Nowhere to go, but a route dropped by this tick's Brain update leaves its waypoint
+                // in the move control, which would hop the villager up onto the rungs.
                 stayPut(villager);
             }
             return;

@@ -225,6 +225,29 @@ public final class RouteCapabilityGameTests {
         });
     }
 
+    // A behavior can drop a route after the navigator has set this tick's waypoint, and the move
+    // control still acts on it. Inside a ladder block that is a hop, high enough to be on the rungs.
+    @GameTest(template = "empty_3x8x3", batch = "ecap_route_dropped_foot", timeoutTicks = 100)
+    public static void aWaypointLeftAtALadderFootDoesNotHop(GameTestHelper helper) {
+        installTower(helper, SHARED_RUNGS, SHARED_RUNGS);
+        Villager villager = helper.spawn(EntityType.VILLAGER, LADDER_X, 1, LADDER_Z);
+        // No route of its own, so the waypoint written below is the only thing that could move it.
+        villager.getBrain().removeAllBehaviors();
+        double floor = villager.getY();
+        int[] waypoints = new int[1];
+        helper.onEachTick(() -> {
+            helper.assertTrue(villager.getY() < floor + 0.1D, "hopped: " + villager.position());
+            if (villager.onGround()) {
+                villager.getMoveControl().setWantedPosition(villager.getX(), floor + 1.0D, villager.getZ(), SPEED);
+                waypoints[0]++;
+            }
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(waypoints[0] >= 20, "not standing in the ladder yet: " + villager.position());
+            villager.discard();
+        });
+    }
+
     @GameTest(template = "empty_3x8x3", batch = "ecap_route_two_up", timeoutTicks = 900)
     public static void twoVillagersTakeTurnsOnOneLadder(GameTestHelper helper) {
         installTower(helper, SHARED_RUNGS, SHARED_RUNGS);
@@ -396,7 +419,13 @@ public final class RouteCapabilityGameTests {
                 Villager villager = villagers[index];
                 if (!arrived[index]) {
                     keepWalking(villager, targets[index]);
-                    arrived[index] = villager.blockPosition().equals(targets[index]) && !villager.onClimbable();
+                    arrived[index] = villager.blockPosition().equals(targets[index]) && !villager.onClimbable()
+                            && VillagerLadderClaims.claimedColumn(villager) == null;
+                    if (arrived[index]) {
+                        // Its journey is over. Left to stroll, it takes the ladder again or walks off the ledge
+                        // into the top of the shaft, and neither is a turn on the ladder.
+                        villager.setNoAi(true);
+                    }
                 }
                 if (VillagerLadderClaims.claimedColumn(villager) != null) {
                     climbed[index] = true;
