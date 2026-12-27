@@ -65,6 +65,7 @@ public final class ScenarioRunner {
         builders.put(RouteCapabilityScene.ID, RouteCapabilityScene::new);
         builders.put(MayorCandidateFollowScene.ID, MayorCandidateFollowScene::new);
         builders.put(MayorDoorRepairScene.ID, MayorDoorRepairScene::new);
+        builders.put(InventoryBankVisitScene.ID, InventoryBankVisitScene::new);
         return builders;
     }
 

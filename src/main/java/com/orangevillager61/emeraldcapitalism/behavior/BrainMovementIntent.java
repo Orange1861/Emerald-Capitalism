@@ -32,6 +32,8 @@ public final class BrainMovementIntent {
      * {@code MovementRequestManager}, and a lower rank never publishes over it.
      */
     public static final int ORDINARY = 0;
+    /** A bank visit holds its journey against ordinary work and legacy movement requests. */
+    public static final int ERRAND = 3;
     /** A begging session holds its journey and countdown against ordinary work. */
     public static final int BEGGING = 5;
     /** A mayor escorting the governor candidate interrupts ordinary work and begging. */
@@ -191,7 +193,7 @@ public final class BrainMovementIntent {
 
     /**
      * Transitional bridge read by {@code MovementRequestManager} until step 15 deletes it: a
-     * safety or begging intent in {@code WALK_TARGET} must not be reclaimed, snapshotted, or restored by a
+     * safety, begging, or errand intent in {@code WALK_TARGET} must not be reclaimed, snapshotted, or restored by a
      * legacy work request.
      */
     public static boolean outranksLegacyRequests(@Nullable WalkTarget target) {

@@ -6,6 +6,7 @@ import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerBreadBehavior;
 import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerWorkBehavior;
 import com.orangevillager61.emeraldcapitalism.entity.ai.LumberjackWorkBehavior;
 import com.orangevillager61.emeraldcapitalism.entity.ai.MayorDoorRepairBehavior;
+import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerInventoryBankBehavior;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.behavior.BehaviorControl;
@@ -58,6 +59,9 @@ public final class VillagerGoalPackageIntegration {
         addIfMissing(modified, InteractWithFenceGateBehavior.class, FENCE_GATE_PRIORITY,
                 InteractWithFenceGateBehavior::new);
         addIfMissing(modified, AvoidBoatBehavior.class, BOAT_AVOIDANCE_PRIORITY, AvoidBoatBehavior::new);
+        // In CORE for one instance per villager; the behavior gates itself on the activity.
+        addIfMissing(modified, VillagerInventoryBankBehavior.class,
+                VillagerInventoryBankBehavior.PRIORITY, VillagerInventoryBankBehavior::new);
         return ImmutableList.copyOf(modified);
     }
 

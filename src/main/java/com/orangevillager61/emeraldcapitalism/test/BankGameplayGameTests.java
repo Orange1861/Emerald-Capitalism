@@ -2,13 +2,14 @@ package com.orangevillager61.emeraldcapitalism.test;
 
 import com.mojang.authlib.GameProfile;
 import com.orangevillager61.emeraldcapitalism.attachments.EmeraldCapitalismAttachments;
+import com.orangevillager61.emeraldcapitalism.behavior.BrainMovementIntent;
 import com.orangevillager61.emeraldcapitalism.block.BankBlock;
 import com.orangevillager61.emeraldcapitalism.block.entity.BankBlockEntity;
 import com.orangevillager61.emeraldcapitalism.block.entity.EmeraldChestBlockEntity;
 import com.orangevillager61.emeraldcapitalism.block.entity.EmeraldOreProcessorBlockEntity;
 import com.orangevillager61.emeraldcapitalism.entity.EmeraldGolem;
 import com.orangevillager61.emeraldcapitalism.entity.ai.FarmerBreadBehavior;
-import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerInventoryBankGoal;
+import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerInventoryBankBehavior;
 import com.orangevillager61.emeraldcapitalism.entity.ai.ActiveVillagerTasks;
 import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerTaskSource;
 import com.orangevillager61.emeraldcapitalism.villager.VillagerTask;
@@ -26,7 +27,6 @@ import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
 import com.orangevillager61.emeraldcapitalism.util.ChunkSaveCompat;
 import com.orangevillager61.emeraldcapitalism.util.BankEmployeeLookup;
 import com.orangevillager61.emeraldcapitalism.util.VillagerBreedingSessions;
-import com.orangevillager61.emeraldcapitalism.util.PerformanceTimingCounters;
 import com.orangevillager61.emeraldcapitalism.world.bank.BankAccountData;
 import com.orangevillager61.emeraldcapitalism.world.bank.BankReputationData;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageRecord;
@@ -44,10 +44,12 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.animal.IronGolem;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
+import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
@@ -59,6 +61,8 @@ import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
+import java.util.EnumSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.Map;
 
@@ -122,11 +126,10 @@ public final class BankGameplayGameTests {
         Villager villager = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 2, 1, 1);
         BankAccountData.get(level).openAccount(villager.getUUID());
 
-        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(villager);
-        helper.assertTrue(goal.canUse(), "understocked villager did not find its daily bank delivery");
-        goal.start();
-        helper.assertTrue(goal.canContinueToUse(), "bread trade goal did not reach its active state");
+        BankVisit goal = bankVisit(helper, villager);
+        helper.assertTrue(goal.tryStart(), "understocked villager did not find its daily bank delivery");
         goal.tick();
+        helper.assertTrue(goal.isRunning(), "bread trade goal did not reach its active state");
         goal.stop();
 
         helper.assertValueEqual(countItem(villager, Items.BREAD), 30,
@@ -149,11 +152,10 @@ public final class BankGameplayGameTests {
         villager.getInventory().setItem(0, new ItemStack(Items.BREAD, 38));
         BankAccountData.get(level).openAccount(villager.getUUID());
 
-        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(villager);
-        helper.assertTrue(goal.canUse(), "overstocked villager did not find its daily bank delivery");
-        goal.start();
-        helper.assertTrue(goal.canContinueToUse(), "bread sale goal did not reach its active state");
+        BankVisit goal = bankVisit(helper, villager);
+        helper.assertTrue(goal.tryStart(), "overstocked villager did not find its daily bank delivery");
         goal.tick();
+        helper.assertTrue(goal.isRunning(), "bread sale goal did not reach its active state");
         goal.stop();
 
         helper.assertValueEqual(countItem(villager, Items.BREAD), 30,
@@ -177,11 +179,10 @@ public final class BankGameplayGameTests {
         farmer.getInventory().setItem(0, new ItemStack(Items.WHEAT, 64));
         BankAccountData.get(level).openAccount(farmer.getUUID());
 
-        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(farmer);
-        helper.assertTrue(goal.canUse(), "farmer with excess wheat did not select a daytime bank sale");
-        goal.start();
-        helper.assertTrue(goal.canContinueToUse(), "wheat sale goal did not reach its active state");
+        BankVisit goal = bankVisit(helper, farmer);
+        helper.assertTrue(goal.tryStart(), "farmer with excess wheat did not select a daytime bank sale");
         goal.tick();
+        helper.assertTrue(goal.isRunning(), "wheat sale goal did not reach its active state");
         goal.stop();
 
         helper.assertValueEqual(countItem(farmer, Items.WHEAT), 24,
@@ -249,12 +250,7 @@ public final class BankGameplayGameTests {
         BankAccountData.get(level).openAccount(villager.getUUID());
         villager.getBrain().setMemory(MemoryModuleType.POTENTIAL_JOB_SITE,
                 GlobalPos.of(level.dimension(), helper.absolutePos(composterPos)));
-        var tradeEntry = villager.goalSelector.getAvailableGoals().stream()
-                .filter(entry -> entry.getGoal() instanceof VillagerInventoryBankGoal)
-                .findFirst()
-                .orElseThrow(() -> new IllegalStateException("spawned villager has no bank delivery goal"));
-
-        helper.onEachTick(() -> helper.assertFalse(tradeEntry.isRunning()
+        helper.onEachTick(() -> helper.assertFalse(isVisitingBank(villager)
                         && villager.getBrain().hasMemoryValue(MemoryModuleType.POTENTIAL_JOB_SITE),
                 "bank visit ran while the villager was walking to a workstation"));
         helper.succeedWhen(() -> {
@@ -275,24 +271,24 @@ public final class BankGameplayGameTests {
         villager.getInventory().setItem(0, new ItemStack(Items.BREAD, 38));
         BankAccountData.get(level).openAccount(villager.getUUID());
 
-        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(villager);
-        helper.assertTrue(goal.canUse(), "overstocked villager did not find its daily bank delivery");
-        goal.start();
-        helper.assertTrue(goal.canContinueToUse(), "bank visit did not start");
+        BankVisit goal = bankVisit(helper, villager);
+        helper.assertTrue(goal.tryStart(), "overstocked villager did not find its daily bank delivery");
+        goal.tick();
+        helper.assertTrue(goal.isRunning(), "bank visit did not keep walking");
 
         villager.getBrain().setMemory(MemoryModuleType.POTENTIAL_JOB_SITE,
                 GlobalPos.of(level.dimension(), helper.absolutePos(new BlockPos(10, 1, 1))));
-        helper.assertFalse(goal.canContinueToUse(), "bank visit continued after a workstation appeared");
-        goal.stop();
-        helper.assertFalse(goal.canUse(), "bank visit restarted while a workstation was waiting");
+        goal.tick();
+        helper.assertFalse(goal.isRunning(), "bank visit continued after a workstation appeared");
+        helper.assertFalse(goal.tryStart(), "bank visit restarted while a workstation was waiting");
 
         villager.getBrain().eraseMemory(MemoryModuleType.POTENTIAL_JOB_SITE);
-        helper.assertTrue(goal.canUse(), "interrupted daily bank visit was lost for the day");
+        helper.assertTrue(goal.tryStart(), "interrupted daily bank visit was lost for the day");
         helper.succeed();
     }
 
     @GameTest(template = "empty_20x3x20", batch = "ecap_villager_daily_delivery_real_goal", timeoutTicks = 200)
-    public static void villagerDailyBankDeliveryRunsThroughRealGoalSelector(GameTestHelper helper) {
+    public static void villagerDailyBankDeliveryRunsThroughTheRealBrain(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         level.setDayTime(8_000L);
         fillFloor(helper, 20, 20);
@@ -303,30 +299,13 @@ public final class BankGameplayGameTests {
         villager.getInventory().setItem(0, new ItemStack(Items.BREAD, 38));
         BankAccountData.get(level).openAccount(villager.getUUID());
 
-        var tradeEntry = villager.goalSelector.getAvailableGoals().stream()
-                .filter(entry -> entry.getGoal() instanceof VillagerInventoryBankGoal)
-                .findFirst()
-                .orElse(null);
-        VillagerInventoryBankGoal tradeGoal = tradeEntry == null ? null
-                : (VillagerInventoryBankGoal) tradeEntry.getGoal();
-        helper.assertTrue(tradeGoal != null,
-                "spawned villager did not receive the daily bank delivery goal");
-        helper.assertTrue(tradeGoal != null && tradeGoal.canUse(),
-                "spawned villager's daily bank delivery goal was not eligible with 38 bread");
-        helper.runAfterDelay(10, () -> helper.assertTrue(
-                tradeEntry != null && tradeEntry.isRunning()
-                        || countItem(villager, Items.BREAD) == 30,
-                "daily bank delivery goal was eligible but did not start; time=" + level.getGameTime()
-                        + ", alive=" + villager.isAlive() + ", noAi=" + villager.isNoAi()
-                        + ", sleeping=" + villager.isSleeping() + ", pos=" + villager.position()
-                        + ", running=" + (tradeEntry != null && tradeEntry.isRunning())));
         helper.succeedWhen(() -> {
             helper.assertValueEqual(countItem(villager, Items.BREAD), 30,
-                    "real goal selector did not run the villager's daily bread delivery");
+                    "the Brain did not run the villager's daily bread delivery");
             helper.assertValueEqual(countItem(chest, Items.BREAD), 23,
-                    "real goal selector did not update the bank chest after the bread delivery");
+                    "the Brain did not update the bank chest after the bread delivery");
             helper.assertTrue(BankAccountData.get(level).getBalance(villager.getUUID()) > 0,
-                    "real goal selector did not credit the villager's bank account");
+                    "the Brain did not credit the villager's bank account");
         });
     }
 
@@ -339,23 +318,26 @@ public final class BankGameplayGameTests {
         Villager nearby = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 2, 1, 1);
         nearby.getInventory().setItem(0, new ItemStack(Items.PUMPKIN, 3));
         BankAccountData.get(level).openAccount(nearby.getUUID());
-        VillagerInventoryBankGoal nearbyGoal = new VillagerInventoryBankGoal(nearby);
-        helper.assertTrue(nearbyGoal.canUse(), "nearby villager did not start its daytime bank trip");
-        nearbyGoal.start();
+        BankVisit nearbyGoal = bankVisit(helper, nearby);
+        helper.assertTrue(nearbyGoal.tryStart(), "nearby villager did not start its daytime bank trip");
 
         Villager distant = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 3, 1, 1);
         distant.getInventory().setItem(0, new ItemStack(Items.PUMPKIN, 3));
         BankAccountData.get(level).openAccount(distant.getUUID());
-        VillagerInventoryBankGoal distantGoal = new VillagerInventoryBankGoal(distant);
-        helper.assertTrue(distantGoal.canUse(), "distant villager did not start its daytime bank trip");
-        distantGoal.start();
+        BankVisit distantGoal = bankVisit(helper, distant);
+        helper.assertTrue(distantGoal.tryStart(), "distant villager did not start its daytime bank trip");
         // Move the active trip beyond the safe night distance before dusk.
         distant.moveTo(26.5D, distant.getY(), distant.getZ(), 0.0F, 0.0F);
 
         level.setDayTime(12_000L);
-        helper.assertTrue(nearbyGoal.canContinueToUse(),
+        // Dusk turns the schedule to REST, where only a visit already near the bank carries on.
+        nearby.getBrain().setActiveActivityIfPossible(Activity.REST);
+        distant.getBrain().setActiveActivityIfPossible(Activity.REST);
+        nearbyGoal.tick();
+        distantGoal.tick();
+        helper.assertTrue(nearbyGoal.isRunning(),
                 "villager close to the bank was stopped at night despite being within the safe range");
-        helper.assertFalse(distantGoal.canContinueToUse(),
+        helper.assertFalse(distantGoal.isRunning(),
                 "distant villager continued a dangerous bank trip after night began");
         nearbyGoal.stop();
         distantGoal.stop();
@@ -364,7 +346,7 @@ public final class BankGameplayGameTests {
         Villager nightVillager = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 2, 1, 1);
         nightVillager.getInventory().setItem(0, new ItemStack(Items.PUMPKIN, 3));
         BankAccountData.get(level).openAccount(nightVillager.getUUID());
-        helper.assertFalse(new VillagerInventoryBankGoal(nightVillager).canUse(),
+        helper.assertFalse(wouldVisitBank(helper, nightVillager),
                 "villager started a new bank trip during the night");
 
         // This village reaches far past the test's own structure. Left registered, it takes in the
@@ -451,7 +433,7 @@ public final class BankGameplayGameTests {
     }
 
 
-    /** Component test: a stand-in task reports the furnace stage the bank goal reads. */
+    /** Component test: a stand-in task reports the furnace stage the bank visit reads. */
     @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_stage_visit")
     public static void aBankVisitDoesNotStartDuringAFurnaceStage(GameTestHelper helper) {
         LumberjackAtWork work = lumberjackBesideATallTree(helper);
@@ -463,23 +445,23 @@ public final class BankGameplayGameTests {
         VillagerTaskSource source = worker -> stage[0];
         ActiveVillagerTasks.begin(lumberjack, source);
 
-        helper.assertFalse(new VillagerInventoryBankGoal(lumberjack).canUse(),
+        helper.assertFalse(wouldVisitBank(helper, lumberjack),
                 "a bank visit started on the way to load a furnace");
         stage[0] = VillagerTask.COLLECTING_CHARCOAL;
-        helper.assertFalse(new VillagerInventoryBankGoal(lumberjack).canUse(),
+        helper.assertFalse(wouldVisitBank(helper, lumberjack),
                 "a daily bank visit started on the way to collect charcoal");
         for (int slot = 0; slot < lumberjack.getInventory().getContainerSize(); slot++) {
             if (lumberjack.getInventory().getItem(slot).isEmpty()) {
                 lumberjack.getInventory().setItem(slot, new ItemStack(Items.STICK, 64));
             }
         }
-        helper.assertTrue(new VillagerInventoryBankGoal(lumberjack).canUse(),
+        helper.assertTrue(wouldVisitBank(helper, lumberjack),
                 "a full lumberjack collecting charcoal could not visit the bank");
         stage[0] = VillagerTask.LOADING_FURNACE;
-        helper.assertFalse(new VillagerInventoryBankGoal(lumberjack).canUse(),
+        helper.assertFalse(wouldVisitBank(helper, lumberjack),
                 "a full lumberjack left for the bank while loading a furnace");
         ActiveVillagerTasks.end(lumberjack, source);
-        helper.assertTrue(new VillagerInventoryBankGoal(lumberjack).canUse(),
+        helper.assertTrue(wouldVisitBank(helper, lumberjack),
                 "the bank visit did not return after the furnace stage");
         helper.succeed();
     }
@@ -492,11 +474,11 @@ public final class BankGameplayGameTests {
         helper.getLevel().setDayTime(8_000L);
         lumberjack.getInventory().addItem(new ItemStack(Items.STICK, 10));
 
-        helper.assertFalse(new VillagerInventoryBankGoal(lumberjack).canUse(),
+        helper.assertFalse(wouldVisitBank(helper, lumberjack),
                 "a daily visit started with only a donation to hand in");
-        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(lumberjack);
+        BankVisit goal = bankVisit(helper, lumberjack);
         lumberjack.getInventory().addItem(new ItemStack(Items.OAK_LOG, 64));
-        helper.assertTrue(goal.canUse(), "a daily visit did not start with logs to sell");
+        helper.assertTrue(goal.tryStart(), "a daily visit did not start with logs to sell");
         helper.succeed();
     }
 
@@ -509,17 +491,17 @@ public final class BankGameplayGameTests {
         lumberjack.getData(EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION).setCharcoalQuota(16.0D);
         lumberjack.getInventory().addItem(new ItemStack(Items.OAK_LOG, 9));
 
-        helper.assertFalse(new VillagerInventoryBankGoal(lumberjack).canUse(),
+        helper.assertFalse(wouldVisitBank(helper, lumberjack),
                 "the logs for the next batch and its fuel were offered to the bank");
         lumberjack.getInventory().addItem(new ItemStack(Items.CHARCOAL));
-        helper.assertTrue(new VillagerInventoryBankGoal(lumberjack).canUse(),
+        helper.assertTrue(wouldVisitBank(helper, lumberjack),
                 "a log beyond the next batch did not start a visit");
         lumberjack.getInventory().removeAllItems();
         lumberjack.getInventory().addItem(new ItemStack(Items.CHARCOAL));
-        helper.assertFalse(new VillagerInventoryBankGoal(lumberjack).canUse(),
+        helper.assertFalse(wouldVisitBank(helper, lumberjack),
                 "the last charcoal was offered to the bank");
         lumberjack.getInventory().addItem(new ItemStack(Items.CHARCOAL, 32));
-        helper.assertTrue(new VillagerInventoryBankGoal(lumberjack).canUse(),
+        helper.assertTrue(wouldVisitBank(helper, lumberjack),
                 "charcoal beyond the spare did not start a visit");
         helper.succeed();
     }
@@ -544,13 +526,52 @@ public final class BankGameplayGameTests {
         });
     }
 
-    private record LumberjackAtWork(Villager lumberjack, VillagerInventoryBankGoal goal,
-                                    BlockPos treeBase, BlockPos treeTop) {
+    private record LumberjackAtWork(Villager lumberjack, BlockPos treeBase, BlockPos treeTop) {
     }
 
     private static boolean isRunning(LumberjackAtWork work) {
-        return work.lumberjack().goalSelector.getAvailableGoals().stream()
-                .anyMatch(entry -> entry.getGoal() == work.goal() && entry.isRunning());
+        return isVisitingBank(work.lumberjack());
+    }
+
+    static boolean isVisitingBank(Villager villager) {
+        Set<VillagerTask> tasks = EnumSet.noneOf(VillagerTask.class);
+        ActiveVillagerTasks.collect(villager, tasks);
+        return tasks.contains(VillagerTask.VISITING_BANK);
+    }
+
+    static BankVisit bankVisit(GameTestHelper helper, Villager villager) {
+        villager.getBrain().setActiveActivityIfPossible(Activity.IDLE);
+        return new BankVisit(helper.getLevel(), villager, new VillagerInventoryBankBehavior());
+    }
+
+    /** Whether a visit would start now. It is stopped again, which leaves the day still owed. */
+    static boolean wouldVisitBank(GameTestHelper helper, Villager villager) {
+        BankVisit visit = bankVisit(helper, villager);
+        boolean started = visit.tryStart();
+        visit.stop();
+        return started;
+    }
+
+    /** One villager's bank visit behavior, driven by hand in a component test. */
+    record BankVisit(ServerLevel level, Villager villager, VillagerInventoryBankBehavior behavior) {
+
+        boolean tryStart() {
+            return behavior.tryStart(level, villager, level.getGameTime());
+        }
+
+        void tick() {
+            behavior.tickOrStop(level, villager, level.getGameTime());
+        }
+
+        boolean isRunning() {
+            return behavior.getStatus() == Behavior.Status.RUNNING;
+        }
+
+        void stop() {
+            if (isRunning()) {
+                behavior.doStop(level, villager, level.getGameTime());
+            }
+        }
     }
 
     /** A naturally working lumberjack with a village bank and a six-log tree. */
@@ -582,34 +603,13 @@ public final class BankGameplayGameTests {
                 .setProfession(ECAPVillagerProfessions.LUMBERJACK.get()));
         lumberjack.setVillagerXp(1);
         lumberjack.refreshBrain(level);
-        lumberjack.goalSelector.removeAllGoals(ignored -> true);
-        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(lumberjack);
-        lumberjack.goalSelector.addGoal(VillagerInventoryBankGoal.GOAL_PRIORITY, goal);
         lumberjack.getBrain().setMemory(MemoryModuleType.JOB_SITE,
                 GlobalPos.of(level.dimension(), helper.absolutePos(sawmill)));
-        return new LumberjackAtWork(lumberjack, goal, treeBase, top);
+        return new LumberjackAtWork(lumberjack, treeBase, top);
     }
 
     @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_real_goal", timeoutTicks = 3_000)
-    public static void lumberjackGoalSelectorDeliversFromSawmillBeforeStartingMoreWork(GameTestHelper helper) {
-        Map<PerformanceTimingCounters.Operation, PerformanceTimingCounters.Snapshot> before =
-                PerformanceTimingCounters.snapshot();
-        PerformanceTimingCounters.EventCountingScope eventScope =
-                PerformanceTimingCounters.beginEventCountingScope();
-        boolean[] restored = {false};
-        Runnable restoreCounters = () -> {
-            if (!restored[0]) {
-                restored[0] = true;
-                eventScope.close();
-            }
-        };
-        boolean[] finished = {false};
-        helper.runAfterDelay(2_990, () -> {
-            restoreCounters.run();
-            if (!finished[0]) {
-                helper.fail("lumberjack did not finish its scheduled bank journey before timeout");
-            }
-        });
+    public static void lumberjackBrainDeliversFromSawmillBeforeStartingMoreWork(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         // Leave the staggered daily window ahead of the work-cycle callback so
         // the sticks produced during the cycle are present when this villager
@@ -651,25 +651,18 @@ public final class BankGameplayGameTests {
                 .setProfession(ECAPVillagerProfessions.LUMBERJACK.get()));
         lumberjack.setOnGround(true);
         lumberjack.refreshBrain(level);
-        lumberjack.goalSelector.removeAllGoals(ignored -> true);
-        lumberjack.goalSelector.addGoal(VillagerInventoryBankGoal.GOAL_PRIORITY,
-                new VillagerInventoryBankGoal(lumberjack));
         lumberjack.getBrain().setMemory(MemoryModuleType.JOB_SITE,
                 GlobalPos.of(level.dimension(), sawmillPos));
 
-        var deliveryEntry = lumberjack.goalSelector.getAvailableGoals().stream()
-                .filter(entry -> entry.getGoal() instanceof VillagerInventoryBankGoal)
-                .findFirst().orElse(null);
-        helper.assertTrue(deliveryEntry != null, "lumberjack did not receive the bank delivery goal");
-        if (deliveryEntry != null) {
-            helper.assertValueEqual(deliveryEntry.getPriority(), VillagerInventoryBankGoal.GOAL_PRIORITY,
-                    "lumberjack delivery goal was registered at the wrong priority");
-        }
-        // Profession work is the Brain's lumberjack behavior; it needs no goal.
         double startZ = lumberjack.getZ();
 
-        boolean[] bankRequestPublished = {false};
-        boolean[] bankGoalRan = {false};
+        boolean[] walkPublished = {false};
+        boolean[] visitRan = {false};
+        helper.onEachTick(() -> {
+            visitRan[0] |= isVisitingBank(lumberjack);
+            walkPublished[0] |= "emeraldcapitalism:inventory_bank_visit".equals(BrainMovementIntent.ownerOf(
+                    lumberjack.getBrain().getMemory(MemoryModuleType.WALK_TARGET).orElse(null)));
+        });
         helper.runAfterDelay(100, () -> {
             boolean workRunning = lumberjack.getZ() - startZ >= 3.0D
                     || !helper.getBlockState(treeBase).is(Blocks.OAK_LOG);
@@ -685,43 +678,14 @@ public final class BankGameplayGameTests {
         });
 
         helper.succeedWhen(() -> {
-            bankGoalRan[0] |= deliveryEntry != null && deliveryEntry.isRunning();
-            var latestRequest = com.orangevillager61.emeraldcapitalism.entity.ai
-                    .MovementRequestManager.lastPublishedHandle(lumberjack);
-            bankRequestPublished[0] |= latestRequest != null
-                    && latestRequest.owner().equals("emeraldcapitalism:inventory_bank_visit");
-            if (countItem(lumberjack, Items.STICK) != 0
-                    || countItem(chest, Items.STICK) != 10) {
-                return;
-            }
-            Map<PerformanceTimingCounters.Operation, PerformanceTimingCounters.Snapshot> after =
-                    PerformanceTimingCounters.snapshot();
-            long arrivals = counterDelta(after, before,
-                    PerformanceTimingCounters.Operation.MOVEMENT_ARRIVAL);
-            long pathAttempts = counterDelta(after, before,
-                    PerformanceTimingCounters.Operation.MOVEMENT_PATH_PLAN_ATTEMPT);
-            if (!bankGoalRan[0] || !bankRequestPublished[0] || arrivals < 1L || pathAttempts < 1L) {
-                restoreCounters.run();
-                helper.fail("real lumberjack delivery did not complete its scheduled bank route: running="
-                        + (deliveryEntry != null && deliveryEntry.isRunning()) + ", goalRan="
-                        + bankGoalRan[0] + ", requestPublished=" + bankRequestPublished[0]
-                        + ", latest=" + latestRequest + ", active="
-                        + com.orangevillager61.emeraldcapitalism.entity.ai.MovementRequestManager
-                        .activeHandle(lumberjack) + ", arrivals=" + arrivals
-                        + ", pathAttempts=" + pathAttempts + ", pos=" + lumberjack.position());
-                return;
-            }
-            finished[0] = true;
-            restoreCounters.run();
-            helper.succeed();
+            helper.assertValueEqual(countItem(lumberjack, Items.STICK), 0, "the lumberjack kept its sticks");
+            // Felled leaves can drop extra sticks before the villager reaches the bank.
+            helper.assertTrue(countItem(chest, Items.STICK) >= 10,
+                    "sticks in the bank chest: " + countItem(chest, Items.STICK));
+            helper.assertTrue(visitRan[0] && walkPublished[0],
+                    "the delivery did not walk through the Brain visit: ran=" + visitRan[0]
+                            + ", published=" + walkPublished[0]);
         });
-    }
-
-    private static long counterDelta(
-            Map<PerformanceTimingCounters.Operation, PerformanceTimingCounters.Snapshot> after,
-            Map<PerformanceTimingCounters.Operation, PerformanceTimingCounters.Snapshot> before,
-            PerformanceTimingCounters.Operation operation) {
-        return after.get(operation).calls() - before.get(operation).calls();
     }
 
     @GameTest(template = "empty_20x3x20")
@@ -947,11 +911,10 @@ public final class BankGameplayGameTests {
         villager.getInventory().setItem(0, new ItemStack(Items.BREAD, 38));
         BankAccountData.get(level).openAccount(villager.getUUID());
 
-        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(villager);
-        helper.assertTrue(goal.canUse(), "bank below its reserve rejected an incoming bread sale");
-        goal.start();
-        helper.assertTrue(goal.canContinueToUse(), "bread refill goal did not reach its active state");
+        BankVisit goal = bankVisit(helper, villager);
+        helper.assertTrue(goal.tryStart(), "bank below its reserve rejected an incoming bread sale");
         goal.tick();
+        helper.assertTrue(goal.isRunning(), "bread refill goal did not reach its active state");
         goal.stop();
 
         helper.assertValueEqual(countItem(villager, Items.BREAD), 30,
@@ -972,11 +935,10 @@ public final class BankGameplayGameTests {
         villager.getInventory().setItem(0, new ItemStack(Items.PUMPKIN, 2));
         BankAccountData.get(level).openAccount(villager.getUUID());
 
-        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(villager);
-        helper.assertTrue(goal.canUse(), "villager did not select the daytime pumpkin sale task");
-        goal.start();
-        helper.assertTrue(goal.canContinueToUse(), "daytime sale goal did not reach its active state");
+        BankVisit goal = bankVisit(helper, villager);
+        helper.assertTrue(goal.tryStart(), "villager did not select the daytime pumpkin sale task");
         goal.tick();
+        helper.assertTrue(goal.isRunning(), "daytime sale goal did not reach its active state");
         goal.stop();
 
         helper.assertValueEqual(countItem(villager, Items.PUMPKIN), 0,
@@ -985,7 +947,7 @@ public final class BankGameplayGameTests {
                 "daytime pumpkin sale did not add all pumpkins to the bank");
         helper.assertTrue(BankAccountData.get(level).getBalance(villager.getUUID()) > 0,
                 "daytime pumpkin sale did not credit the villager account");
-        helper.assertTrue(!goal.canUse(), "daytime sale task ran more than once during the same day");
+        helper.assertTrue(!goal.tryStart(), "daytime sale task ran more than once during the same day");
         helper.succeed();
     }
 
@@ -997,10 +959,10 @@ public final class BankGameplayGameTests {
         Villager villager = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 2, 1, 1);
         BankAccountData.get(level).openAccount(villager.getUUID());
 
-        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(villager);
-        helper.assertTrue(!goal.canUse(), "empty daytime sale check unexpectedly started a sale");
+        BankVisit goal = bankVisit(helper, villager);
+        helper.assertTrue(!goal.tryStart(), "empty daytime sale check unexpectedly started a sale");
         villager.getInventory().setItem(0, new ItemStack(Items.PUMPKIN));
-        helper.assertTrue(!goal.canUse(), "daytime sale check repeated after finding no items");
+        helper.assertTrue(!goal.tryStart(), "daytime sale check repeated after finding no items");
         helper.succeed();
     }
 
@@ -1035,8 +997,8 @@ public final class BankGameplayGameTests {
         level.setDayTime(8_000L);
         villager.getInventory().addItem(new ItemStack(Items.EMERALD, 20));
         helper.runAfterDelay(1, () -> {
-            VillagerInventoryBankGoal dailyGoal = new VillagerInventoryBankGoal(villager);
-            helper.assertTrue(dailyGoal.canUse(),
+            BankVisit dailyGoal = bankVisit(helper, villager);
+            helper.assertTrue(dailyGoal.tryStart(),
                     "unified daily delivery did not detect post-spawn emeralds: time="
                             + level.getDayTime() + ", gameTime=" + level.getGameTime()
                             + ", baby=" + villager.isBaby() + ", sleeping=" + villager.isSleeping()
@@ -1045,7 +1007,6 @@ public final class BankGameplayGameTests {
                             + ", yield=" + VillagerBreedingSessions.shouldYieldCustomWork(villager)
                             + ", bank=" + (BankEmployeeLookup.findVillageBank(level, villager) == bank)
                             + ", capacity=" + bank.getEmeraldStorageCapacity(level));
-            dailyGoal.start();
             dailyGoal.tick();
             dailyGoal.stop();
             helper.assertValueEqual(BankAccountData.get(level).getBalance(villager.getUUID()),
@@ -1076,9 +1037,8 @@ public final class BankGameplayGameTests {
             villager.getInventory().setItem(slot, new ItemStack(Items.DIRT, 64));
         }
 
-        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(villager);
-        helper.assertTrue(goal.canUse(), "full villager inventory did not select its bank cleanup task");
-        goal.start();
+        BankVisit goal = bankVisit(helper, villager);
+        helper.assertTrue(goal.tryStart(), "full villager inventory did not select its bank cleanup task");
         goal.tick();
         goal.stop();
 
@@ -1120,9 +1080,8 @@ public final class BankGameplayGameTests {
             villager.getInventory().setItem(slot, new ItemStack(Items.DIRT, 64));
         }
 
-        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(villager);
-        helper.assertTrue(goal.canUse(), "back-side villager did not select its bank cleanup task");
-        goal.start();
+        BankVisit goal = bankVisit(helper, villager);
+        helper.assertTrue(goal.tryStart(), "back-side villager did not select its bank cleanup task");
         goal.tick();
         helper.assertValueEqual(countItem(villager, Items.STRING), 4,
                 "villager transferred inventory from the banker-only back side");
@@ -1160,12 +1119,11 @@ public final class BankGameplayGameTests {
             lumberjack.getInventory().setItem(slot, new ItemStack(Items.DIRT, 64));
         }
 
-        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(lumberjack);
+        BankVisit goal = bankVisit(helper, lumberjack);
         helper.assertTrue(com.orangevillager61.emeraldcapitalism.util.VillagerPickupCompat.wants(
                         lumberjack, helper.getLevel(), new ItemStack(Items.STICK)),
                 "lumberjack pickup policy rejected sticks");
-        helper.assertTrue(goal.canUse(), "lumberjack with sticks did not select bank cleanup");
-        goal.start();
+        helper.assertTrue(goal.tryStart(), "lumberjack with sticks did not select bank cleanup");
         goal.tick();
         goal.stop();
 
@@ -1199,9 +1157,8 @@ public final class BankGameplayGameTests {
             farmer.getInventory().setItem(slot, new ItemStack(Items.DIRT, 64));
         }
 
-        VillagerInventoryBankGoal goal = new VillagerInventoryBankGoal(farmer);
-        helper.assertTrue(goal.canUse(), "farmer with a full inventory did not select bank cleanup");
-        goal.start();
+        BankVisit goal = bankVisit(helper, farmer);
+        helper.assertTrue(goal.tryStart(), "farmer with a full inventory did not select bank cleanup");
         goal.tick();
         goal.stop();
 
@@ -1442,11 +1399,11 @@ public final class BankGameplayGameTests {
         }
     }
 
-    private static BankBlockEntity setupBreadBank(GameTestHelper helper, int bread) {
+    static BankBlockEntity setupBreadBank(GameTestHelper helper, int bread) {
         return setupMarketBank(helper, Items.BREAD, bread);
     }
 
-    private static void fillFloor(GameTestHelper helper, int width, int depth) {
+    static void fillFloor(GameTestHelper helper, int width, int depth) {
         for (int x = 0; x < width; x++) {
             for (int z = 0; z < depth; z++) {
                 helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE.defaultBlockState());
@@ -1454,16 +1411,16 @@ public final class BankGameplayGameTests {
         }
     }
 
-    private static BankBlockEntity setupMarketBank(GameTestHelper helper, Item item, int amount) {
+    static BankBlockEntity setupMarketBank(GameTestHelper helper, Item item, int amount) {
         return setupMarketBank(helper, item, amount, 4);
     }
 
-    private static BankBlockEntity setupMarketBank(GameTestHelper helper, Item item, int amount,
+    static BankBlockEntity setupMarketBank(GameTestHelper helper, Item item, int amount,
                                                     int villageRadius) {
         return setupMarketBankAt(helper, item, amount, villageRadius, new BlockPos(1, 1, 1));
     }
 
-    private static BankBlockEntity setupMarketBankAt(GameTestHelper helper, Item item, int amount,
+    static BankBlockEntity setupMarketBankAt(GameTestHelper helper, Item item, int amount,
                                                      int villageRadius, BlockPos bankLocalPos) {
         ServerLevel level = helper.getLevel();
         BlockPos chestLocalPos = bankLocalPos.south();

@@ -2,6 +2,7 @@ package com.orangevillager61.emeraldcapitalism.test;
 
 import com.google.common.collect.ImmutableList;
 import com.mojang.datafixers.util.Pair;
+import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerInventoryBankBehavior;
 import com.orangevillager61.emeraldcapitalism.Config;
 import com.orangevillager61.emeraldcapitalism.attachments.EmeraldCapitalismAttachments;
 import com.orangevillager61.emeraldcapitalism.attachments.VillagerStatsAttachment;
@@ -122,8 +123,12 @@ public final class VillagerGoalBehaviorGameTests {
                 assertBehavior(helper, meetAgain, BegForFoodBehavior.class, BEGGING_PRIORITY, 1);
                 assertBehavior(helper, workAgain, BegForFoodBehavior.class, BEGGING_PRIORITY, 1);
 
-                helper.assertValueEqual(core.size(), 25,
-                        "core package no longer preserves the 1.21.1 vanilla entries plus five custom behaviors");
+                assertBehavior(helper, core, VillagerInventoryBankBehavior.class,
+                        VillagerInventoryBankBehavior.PRIORITY, 1);
+                assertBehavior(helper, coreAgain, VillagerInventoryBankBehavior.class,
+                        VillagerInventoryBankBehavior.PRIORITY, 1);
+                helper.assertValueEqual(core.size(), 26,
+                        "core package no longer preserves the 1.21.1 vanilla entries plus six custom behaviors");
                 helper.assertValueEqual(idle.size(), 9,
                         "idle package no longer preserves the 1.21.1 vanilla entries plus begging");
                 helper.assertValueEqual(meet.size(), 10,

@@ -318,6 +318,12 @@ public final class ScenarioRunnerGameTests {
         runJobScene(helper, "mayor_door_repair", List.of(), "released", "repaired");
     }
 
+    @GameTest(template = "empty_20x3x20", batch = "ecap_scene_bank_visit", timeoutTicks = 4_000)
+    public static void inventoryBankVisitSceneRuns(GameTestHelper helper) {
+        runJobScene(helper, "inventory_bank_visit",
+                List.of(new Step("delivered", "panic"), new Step("panic", "calm")), "resumed");
+    }
+
     @GameTest(template = "empty_20x3x20", batch = "ecap_scene_mayor_follow", timeoutTicks = 3_000)
     public static void mayorCandidateFollowSceneRuns(GameTestHelper helper) {
         long previousDayTime = helper.getLevel().getDayTime();

@@ -1,5 +1,6 @@
 package com.orangevillager61.emeraldcapitalism.entity.ai;
 
+import com.orangevillager61.emeraldcapitalism.behavior.BrainMovementIntent;
 import com.orangevillager61.emeraldcapitalism.block.BankBlock;
 import com.orangevillager61.emeraldcapitalism.block.entity.BankBlockEntity;
 import com.orangevillager61.emeraldcapitalism.attachments.EmeraldCapitalismAttachments;
@@ -10,6 +11,9 @@ import com.orangevillager61.emeraldcapitalism.market.MarketPricingEngine;
 import com.orangevillager61.emeraldcapitalism.market.MarketRegistry;
 import com.orangevillager61.emeraldcapitalism.market.MarketTradeQuote;
 import com.orangevillager61.emeraldcapitalism.market.TradeSide;
+import com.orangevillager61.emeraldcapitalism.navigation.TaskInterruption;
+import com.orangevillager61.emeraldcapitalism.navigation.TaskLifecycle;
+import com.orangevillager61.emeraldcapitalism.navigation.TaskStage;
 import com.orangevillager61.emeraldcapitalism.registry.ECAPVillagerProfessions;
 import com.orangevillager61.emeraldcapitalism.util.BankEmployeeLookup;
 import com.orangevillager61.emeraldcapitalism.util.EmeraldConsolidationUtils;
@@ -23,21 +27,41 @@ import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.ItemTags;
-import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.memory.MemoryStatus;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
+import net.minecraft.world.entity.schedule.Activity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
+import javax.annotation.Nonnull;
 import java.util.EnumSet;
+import java.util.Map;
 import java.util.Set;
 
-/** Sends villagers to their village bank for one staggered daily delivery or a full-inventory cleanup. */
-public final class VillagerInventoryBankGoal extends Goal implements VillagerTaskSource {
+/**
+ * Sends a villager to its village bank for one staggered daily delivery or a full-inventory cleanup.
+ *
+ * <p>Caller: {@code VillagerGoalPackageIntegration.addCoreBehaviors}, which adds one instance to each
+ * villager's CORE package. CORE rather than one instance per activity, because the daily window and
+ * the retry delay are one villager's state. The behavior gates itself on the activity instead: a
+ * visit starts and runs in IDLE, MEET, and WORK, and one already walking may finish in REST while
+ * the bank is close. PANIC, RAID, and the other safety activities stop it.
+ *
+ * <p>A visit may interrupt ordinary work: it publishes through {@link BrainMovementIntent} at
+ * {@link BrainMovementIntent#ERRAND} and republishes every tick, so work behaviors yield and
+ * vanilla strolling cannot pull the villager off the route. It waits for any higher rank, and does
+ * not start while the villager holds a tree, loads a furnace, repairs a door, or builds a golem.
+ *
+ * <p>A visit suspended by an interruption is still owed that day. Nothing is persisted.
+ */
+public final class VillagerInventoryBankBehavior extends Behavior<Villager> implements VillagerTaskSource {
 
-    public static final int GOAL_PRIORITY = 3;
+    /** Ahead of the work behaviors and of vanilla's {@code MoveToTargetSink}. */
+    public static final int PRIORITY = 0;
     private static final long DAY_LENGTH_TICKS = 24_000L;
     private static final long DAY_END_TICK = 12_000L;
     private static final long DAILY_CHECK_START_TICK = 1_000L;
@@ -45,29 +69,31 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
     /** Active bank trips may finish after dusk only when the bank is close. */
     public static final double NIGHT_SAFE_BANK_DISTANCE = 20.0D;
     private static final float SPEED = 0.5F;
-    private static final int ATTEMPT_TICKS = 100;
-    private static final int MAX_ATTEMPTS = 3;
+    /** Long enough for a lumberjack's walk in from the far trees, with a wait at a ladder. */
+    private static final long JOURNEY_TIMEOUT_TICKS = 1_200L;
+    private static final int RUN_TICKS = 1_400;
+    /** Routes that end in a row without getting closer to the bank before the visit fails. */
+    private static final int MAX_STALLED_ROUTES = 3;
     private static final int SUCCESS_COOLDOWN = 20;
     private static final int FAILURE_COOLDOWN = 100;
 
-    private final Villager villager;
+    private final BrainMovementIntent intent = new BrainMovementIntent(
+            "emeraldcapitalism:inventory_bank_visit", BrainMovementIntent.ERRAND, JOURNEY_TIMEOUT_TICKS);
+    private final TaskLifecycle task = new TaskLifecycle();
 
     private BankBlockEntity bank;
     private BlockPos depositPos;
-    private BlockPos navigationTarget;
-    private int attemptTicks;
-    private int attempts;
+    private double closestDistanceSq;
+    private int stalledRoutes;
     private long nextActionTick;
     private long lastDailyCheckDay = -1L;
+    private long previousDailyCheckDay = -1L;
     private boolean fullInventoryTrigger;
     private boolean finished;
-    @org.jetbrains.annotations.Nullable
-    private MovementRequestTerminationReason terminationReason;
-    private final VillagerMovementRequestBinding movement = new VillagerMovementRequestBinding();
 
-    public VillagerInventoryBankGoal(Villager villager) {
-        this.villager = villager;
-        setFlags(EnumSet.of(Flag.MOVE));
+    public VillagerInventoryBankBehavior() {
+        super(Map.of(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, MemoryStatus.REGISTERED),
+                RUN_TICKS, RUN_TICKS);
     }
 
     @Override
@@ -75,26 +101,26 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         return VillagerTask.VISITING_BANK;
     }
 
+    /** The stage of the current or most recent visit. */
+    public TaskStage taskStage() {
+        return task.stage();
+    }
+
     @Override
-    public boolean canUse() {
-        if (!(villager.level() instanceof ServerLevel level)
-                || villager.isBaby()
-                || villager.isSleeping()
-                || villager.isTrading()
-                || isSeekingWorkstation()
-                || VillagerBreedingSessions.shouldYieldCustomWork(villager)
-                || level.getGameTime() < nextActionTick) {
+    protected boolean checkExtraStartConditions(@Nonnull ServerLevel level, @Nonnull Villager villager) {
+        if (level.getGameTime() < nextActionTick
+                || !isEligible(villager)
+                || !isErrandActivity(villager)
+                || !isDaytime(level)
+                || !intent.mayPublishOver(villager)) {
             return false;
         }
 
         Set<VillagerTask> tasks = EnumSet.noneOf(VillagerTask.class);
         ActiveVillagerTasks.collect(villager, tasks);
         // A worker waiting for room is full even if it still has a slot that takes only food.
-        boolean inventoryFull = isInventoryFull() || tasks.contains(VillagerTask.INVENTORY_FULL);
-        if (!isDaytime(level)) {
-            return false;
-        }
-        boolean dailyCheckAvailable = isDailyCheckAvailable(level);
+        boolean inventoryFull = isInventoryFull(villager) || tasks.contains(VillagerTask.INVENTORY_FULL);
+        boolean dailyCheckAvailable = isDailyCheckAvailable(level, villager);
         if (!inventoryFull && !dailyCheckAvailable) {
             return false;
         }
@@ -111,16 +137,18 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         }
 
         bank = BankEmployeeLookup.findContainingVillageBank(level, villager);
-        if (bank == null || !bank.isVillagerDeliveriesEnabled() || !isDeliveryModeEnabled()) {
+        if (bank == null || !bank.isVillagerDeliveriesEnabled() || !isDeliveryModeEnabled(villager)
+                // The bank has reserved this smith for a golem.
+                || villager.getUUID().equals(bank.getActiveGolemConstructionVillager())) {
             nextActionTick = level.getGameTime() + FAILURE_COOLDOWN;
             return false;
         }
         BankAccountData.get(level).openAccount(villager.getUUID());
         // A lumberjack's daily visit waits until it is worth the walk: a full batch to sell, or
         // bread to buy. A full inventory goes with whatever the bank will take.
-        boolean salesOnly = !inventoryFull && isLumberjackDelivery();
-        boolean pendingDelivery = hasLiquidatableItems(level, salesOnly);
-        boolean pendingBreadPurchase = !inventoryFull && hasPendingBreadPurchase(level);
+        boolean salesOnly = !inventoryFull && isLumberjackDelivery(villager);
+        boolean pendingDelivery = hasLiquidatableItems(level, villager, salesOnly);
+        boolean pendingBreadPurchase = !inventoryFull && hasPendingBreadPurchase(level, villager);
         if (!pendingDelivery && !pendingBreadPurchase) {
             // The lumberjack may have a load worth taking later in the day.
             if (dailyCheckAvailable && !salesOnly) {
@@ -135,131 +163,153 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
     }
 
     @Override
-    public void start() {
-        attemptTicks = 0;
-        attempts = 0;
+    protected void start(@Nonnull ServerLevel level, @Nonnull Villager villager, long gameTime) {
+        ActiveVillagerTasks.begin(villager, this);
         finished = false;
-        terminationReason = null;
-
-        if (!(villager.level() instanceof ServerLevel level)) {
-            finish(null, FAILURE_COOLDOWN);
-            return;
-        }
-
-        bank = BankEmployeeLookup.findContainingVillageBank(level, villager);
-        if (bank == null) {
-            finish(level, FAILURE_COOLDOWN);
-            return;
-        }
-
+        stalledRoutes = 0;
+        closestDistanceSq = Double.MAX_VALUE;
         depositPos = BankBlock.getDepositApproachPos(bank.getBlockState(), bank.getBlockPos());
-        if (isAtBank()) {
-            navigationTarget = depositPos;
-            reserveScheduledVisit(level);
-            return;
+        previousDailyCheckDay = lastDailyCheckDay;
+        if (fullInventoryTrigger || isDailyCheckAvailable(level, villager)) {
+            lastDailyCheckDay = dayIndex(level);
         }
-
-        navigationTarget = VillagerNavigationTargets.findReachableTargetOrFallback(
-                villager, depositPos, 0);
-        if (navigationTarget == null || !moveToBank()) {
-            finish(level, FAILURE_COOLDOWN);
-        } else {
-            reserveScheduledVisit(level);
+        task.start();
+        task.advance(TaskStage.CLAIM);
+        task.advance(TaskStage.MOVE);
+        villager.getBrain().eraseMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE);
+        if (!isAtBank(villager)) {
+            intent.walkTo(villager, depositPos, SPEED, 0, gameTime);
         }
     }
 
     @Override
-    public boolean canContinueToUse() {
+    protected boolean canStillUse(@Nonnull ServerLevel level, @Nonnull Villager villager, long gameTime) {
+        // The Brain does not stop a running behavior when its activity ends.
         return !finished
-                && bank != null
-                && depositPos != null
-                && attempts < MAX_ATTEMPTS
-                && !villager.isSleeping()
-                && !villager.isTrading()
-                && !isSeekingWorkstation()
-                && !VillagerBreedingSessions.shouldYieldCustomWork(villager)
+                && isEligible(villager)
+                && intent.mayPublishOver(villager)
                 && !bank.isRemoved()
                 && bank.isVillagerDeliveriesEnabled()
-                && isDeliveryModeEnabled()
-                && villager.level() instanceof ServerLevel level
-                && (isDaytime(level) || isWithinNightSafeBankDistance())
-                && (isAtBank() || movement.isActive(villager));
+                && isDeliveryModeEnabled(villager)
+                && (isErrandActivity(villager) && isDaytime(level)
+                        || isFinishingAtNight(level, villager));
     }
 
     @Override
-    public void tick() {
-        if (!(villager.level() instanceof ServerLevel level)
-                || bank == null || depositPos == null) {
-            finish(levelOrNull(), FAILURE_COOLDOWN);
+    protected void tick(@Nonnull ServerLevel level, @Nonnull Villager villager, long gameTime) {
+        if (finished) {
+            return;
+        }
+        if (isAtBank(villager)) {
+            // Arrival ends the movement leg; the inventory transfer has its own outcome.
+            task.routeArrived();
+            intent.release(villager);
+            boolean transferred = liquidateInventory(level, villager);
+            boolean purchased = !fullInventoryTrigger && buyBreadIfNeeded(level, villager);
+            if (transferred || purchased) {
+                task.complete();
+                finish(gameTime, SUCCESS_COOLDOWN);
+            } else {
+                task.interrupt(TaskInterruption.TARGET_INVALIDATED);
+                finish(gameTime, FAILURE_COOLDOWN);
+            }
             return;
         }
 
-        if (!isDaytime(level) && !isWithinNightSafeBankDistance()) {
-            finish(level, FAILURE_COOLDOWN);
-            return;
-        }
-
-        if (isAtBank()) {
-            // Finish the movement leg at the bank arrival transition. The
-            // subsequent inventory operation has its own success or failure.
-            movement.complete(villager);
-            boolean transferred = liquidateInventory(level);
-            boolean purchased = !fullInventoryTrigger && buyBreadIfNeeded(level);
-            finish(level, transferred || purchased ? SUCCESS_COOLDOWN : FAILURE_COOLDOWN,
-                    transferred || purchased ? MovementRequestTerminationReason.ARRIVED
-                            : MovementRequestTerminationReason.FAILED);
-            return;
-        }
-
-        if (navigationTarget != null) {
-            if (!movement.submit(villager,
-                    "emeraldcapitalism:inventory_bank_visit",
-                    "inventory-bank-visit",
-                    navigationTarget,
-                    SPEED,
-                    0,
-                    "bank-deposit-v1",
-                    "ground-ladder-v1",
-                    MovementRequestManager.PRIORITY_WORK,
-                    depositPos)) {
-                finish(level, FAILURE_COOLDOWN);
+        switch (intent.observe(villager, gameTime)) {
+            case TIMED_OUT -> {
+                fail(villager, TaskInterruption.TIMEOUT, gameTime);
                 return;
             }
-        }
-        attemptTicks++;
-        if (attemptTicks >= ATTEMPT_TICKS) {
-            attemptTicks = 0;
-            attempts++;
-            if (attempts >= MAX_ATTEMPTS || navigationTarget == null || !moveToBank()) {
-                finish(level, FAILURE_COOLDOWN);
+            case ROUTE_ENDED, UNREACHABLE -> {
+                // A long walk is planned in legs; only a leg that gets no closer counts.
+                double distanceSq = villager.blockPosition().distSqr(depositPos);
+                stalledRoutes = distanceSq < closestDistanceSq ? 0 : stalledRoutes + 1;
+                closestDistanceSq = Math.min(closestDistanceSq, distanceSq);
+                if (stalledRoutes >= MAX_STALLED_ROUTES) {
+                    fail(villager, TaskInterruption.UNREACHABLE, gameTime);
+                    return;
+                }
+            }
+            default -> {
             }
         }
+        // Republished every tick, so a stroll written in the same tick is overwritten.
+        intent.walkTo(villager, depositPos, SPEED, 0, gameTime);
     }
 
     @Override
-    public void stop() {
-        movement.cancel(villager, terminationReason == null
-                ? MovementRequestTerminationReason.ABANDONED : terminationReason);
-        if (!finished && isSeekingWorkstation()) {
-            // A visit cut short by a job search is still owed today.
-            lastDailyCheckDay = -1L;
+    protected void stop(@Nonnull ServerLevel level, @Nonnull Villager villager, long gameTime) {
+        ActiveVillagerTasks.end(villager, this);
+        task.interrupt(stopReason(villager));
+        if (task.stage() == TaskStage.SUSPEND) {
+            // A visit cut short is still owed today.
+            lastDailyCheckDay = previousDailyCheckDay;
         }
-        if (finished && villager.level() instanceof ServerLevel level
-                && nextActionTick < level.getGameTime()) {
-            nextActionTick = level.getGameTime() + FAILURE_COOLDOWN;
-        }
+        intent.release(villager);
+        bank = null;
+        depositPos = null;
+        finished = false;
     }
 
-    private boolean liquidateInventory(ServerLevel level) {
+    private void fail(Villager villager, TaskInterruption reason, long gameTime) {
+        task.interrupt(reason);
+        intent.release(villager);
+        finish(gameTime, FAILURE_COOLDOWN);
+    }
+
+    private void finish(long gameTime, int cooldown) {
+        finished = true;
+        nextActionTick = gameTime + cooldown;
+    }
+
+    /** Ignored by a visit that already ended. */
+    private TaskInterruption stopReason(Villager villager) {
+        if (bank.isRemoved() || !bank.isVillagerDeliveriesEnabled()
+                || !isDeliveryModeEnabled(villager)) {
+            return TaskInterruption.TARGET_INVALIDATED;
+        }
+        if (villager.isSleeping()) {
+            return TaskInterruption.SLEEP;
+        }
+        if (villager.isTrading()) {
+            return TaskInterruption.TRADE;
+        }
+        return villager.getBrain().isActive(Activity.PANIC)
+                ? TaskInterruption.PANIC : TaskInterruption.PREEMPTED;
+    }
+
+    private boolean isEligible(Villager villager) {
+        return !villager.isBaby()
+                && !villager.isSleeping()
+                && !villager.isTrading()
+                && !isSeekingWorkstation(villager)
+                && !VillagerBreedingSessions.shouldYieldCustomWork(villager);
+    }
+
+    private static boolean isErrandActivity(Villager villager) {
+        return villager.getBrain().isActive(Activity.IDLE)
+                || villager.getBrain().isActive(Activity.MEET)
+                || villager.getBrain().isActive(Activity.WORK);
+    }
+
+    /** The schedule turns to REST at dusk, when a visit already close to the bank may still finish. */
+    private boolean isFinishingAtNight(ServerLevel level, Villager villager) {
+        return !isDaytime(level)
+                && (isErrandActivity(villager) || villager.getBrain().isActive(Activity.REST))
+                && isWithinNightSafeBankDistance(villager);
+    }
+
+    private boolean liquidateInventory(ServerLevel level, Villager villager) {
         boolean transferred = bank.depositVillagerEmeralds(level, villager) > 0;
-        int logsToReserve = logsReservedForCharcoal();
-        int charcoalToReserve = spareCharcoalReserved();
-        int wheatToSell = wheatSaleQuantity(level);
-        int breadToSell = breadSaleQuantity(level);
+        int logsToReserve = logsReservedForCharcoal(villager);
+        int charcoalToReserve = spareCharcoalReserved(villager);
+        int wheatToSell = wheatSaleQuantity(level, villager);
+        int breadToSell = breadSaleQuantity(level, villager);
         for (int slot = 0; slot < villager.getInventory().getContainerSize(); slot++) {
             ItemStack held = villager.getInventory().getItem(slot);
             if (held.isEmpty() || held.is(Items.EMERALD) || held.is(Items.EMERALD_BLOCK)
-                    || !isDeliverableItem(held)) {
+                    || !isDeliverableItem(villager, held)) {
                 continue;
             }
 
@@ -364,19 +414,19 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
     }
 
     /** With {@code salesOnly}, emeralds to bank and unpriced donations do not count. */
-    private boolean hasLiquidatableItems(ServerLevel level, boolean salesOnly) {
+    private boolean hasLiquidatableItems(ServerLevel level, Villager villager, boolean salesOnly) {
         if (!salesOnly && EmeraldConsolidationUtils.countEmeraldValue(villager.getInventory()) > 0
                 && bank.getEmeraldStorageCapacity(level) > 0) {
             return true;
         }
 
-        int logsToReserve = logsReservedForCharcoal();
-        int charcoalToReserve = spareCharcoalReserved();
-        int wheatToSell = wheatSaleQuantity(level);
-        int breadToSell = breadSaleQuantity(level);
+        int logsToReserve = logsReservedForCharcoal(villager);
+        int charcoalToReserve = spareCharcoalReserved(villager);
+        int wheatToSell = wheatSaleQuantity(level, villager);
+        int breadToSell = breadSaleQuantity(level, villager);
         for (int slot = 0; slot < villager.getInventory().getContainerSize(); slot++) {
             ItemStack stack = villager.getInventory().getItem(slot);
-            if (stack.isEmpty() || !isDeliverableItem(stack)) {
+            if (stack.isEmpty() || !isDeliverableItem(villager, stack)) {
                 continue;
             }
 
@@ -419,21 +469,21 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         return isValidQuote(quote(level, market, requested));
     }
 
-    private int logsReservedForCharcoal() {
-        if (!isLumberjackDelivery()) {
+    private int logsReservedForCharcoal(Villager villager) {
+        if (!isLumberjackDelivery(villager)) {
             return 0;
         }
         LumberjackProductionAttachment production = villager.getData(
                 EmeraldCapitalismAttachments.LUMBERJACK_PRODUCTION);
         return CharcoalProductionPolicy.logsReservedForNextBatch(production.getCharcoalQuota(),
-                countInventoryItem(ItemTags.LOGS), countInventoryItem(Items.CHARCOAL));
+                countInventoryItem(villager, ItemTags.LOGS), countInventoryItem(villager, Items.CHARCOAL));
     }
 
-    private int spareCharcoalReserved() {
-        return isLumberjackDelivery() ? CharcoalProductionPolicy.SPARE_CHARCOAL : 0;
+    private int spareCharcoalReserved(Villager villager) {
+        return isLumberjackDelivery(villager) ? CharcoalProductionPolicy.SPARE_CHARCOAL : 0;
     }
 
-    private int countInventoryItem(net.minecraft.tags.TagKey<Item> tag) {
+    private int countInventoryItem(Villager villager, net.minecraft.tags.TagKey<Item> tag) {
         int count = 0;
         for (int slot = 0; slot < villager.getInventory().getContainerSize(); slot++) {
             ItemStack stack = villager.getInventory().getItem(slot);
@@ -444,7 +494,7 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         return count;
     }
 
-    private int countInventoryItem(Item item) {
+    private int countInventoryItem(Villager villager, Item item) {
         int count = 0;
         for (int slot = 0; slot < villager.getInventory().getContainerSize(); slot++) {
             ItemStack stack = villager.getInventory().getItem(slot);
@@ -455,23 +505,23 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         return count;
     }
 
-    private boolean isDeliveryModeEnabled() {
-        return bank != null && (hasEmeralds()
+    private boolean isDeliveryModeEnabled(Villager villager) {
+        return bank != null && (hasEmeralds(villager)
                 || bank.isRandomDeliveriesEnabled()
-                || bank.isBreadDeliveriesEnabled() || isLumberjackDelivery());
+                || bank.isBreadDeliveriesEnabled() || isLumberjackDelivery(villager));
     }
 
-    private boolean hasEmeralds() {
+    private boolean hasEmeralds(Villager villager) {
         return EmeraldConsolidationUtils.countEmeraldValue(villager.getInventory()) > 0;
     }
 
-    private boolean isLumberjackDelivery() {
+    private boolean isLumberjackDelivery(Villager villager) {
         return bank != null
                 && villager.getVillagerData().getProfession() == ECAPVillagerProfessions.LUMBERJACK.get()
                 && bank.isLumberjackDeliveriesEnabled();
     }
 
-    private boolean isDeliverableItem(ItemStack stack) {
+    private boolean isDeliverableItem(Villager villager, ItemStack stack) {
         if (bank == null
                 || stack.is(Items.EMERALD)
                 || stack.is(Items.EMERALD_BLOCK)
@@ -494,15 +544,15 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         if (stack.is(Items.BREAD)) {
             return bank.isBreadDeliveriesEnabled();
         }
-        return isLumberjackDelivery()
+        return isLumberjackDelivery(villager)
                 && (stack.is(ItemTags.LOGS) || stack.is(ItemTags.COALS) || stack.is(Items.STICK));
     }
 
-    private boolean hasPendingBreadPurchase(ServerLevel level) {
+    private boolean hasPendingBreadPurchase(ServerLevel level, Villager villager) {
         if (bank == null || !bank.isBreadDeliveriesEnabled()) {
             return false;
         }
-        int currentBread = countInventoryItem(Items.BREAD);
+        int currentBread = countInventoryItem(villager, Items.BREAD);
         int purchaseQuantity = BankTargets.breadPurchaseQuantity(currentBread, bank.getFoodDays());
         if (purchaseQuantity <= 0 || bank.getMarketStock(level, Items.BREAD)
                 < breadVillageReserve(level)) {
@@ -510,19 +560,19 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         }
         int quantity = Math.min(purchaseQuantity,
                 bank.getMarketStock(level, Items.BREAD) - breadVillageReserve(level));
-        quantity = Math.min(quantity, breadStorageCapacity());
+        quantity = Math.min(quantity, breadStorageCapacity(villager));
         return isValidQuote(quote(level, Items.BREAD, quantity, TradeSide.BUY));
     }
 
-    private boolean buyBreadIfNeeded(ServerLevel level) {
-        if (!hasPendingBreadPurchase(level)) {
+    private boolean buyBreadIfNeeded(ServerLevel level, Villager villager) {
+        if (!hasPendingBreadPurchase(level, villager)) {
             return false;
         }
-        int currentBread = countInventoryItem(Items.BREAD);
+        int currentBread = countInventoryItem(villager, Items.BREAD);
         int requestedQuantity = BankTargets.breadPurchaseQuantity(currentBread, bank.getFoodDays());
         int quantity = Math.min(requestedQuantity,
                 bank.getMarketStock(level, Items.BREAD) - breadVillageReserve(level));
-        quantity = Math.min(quantity, breadStorageCapacity());
+        quantity = Math.min(quantity, breadStorageCapacity(villager));
         MarketTradeQuote quote = quote(level, Items.BREAD, quantity, TradeSide.BUY);
         if (!isValidQuote(quote)) {
             return false;
@@ -536,10 +586,10 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
             return false;
         }
 
-        ItemStack[] inventoryBeforePurchase = snapshotInventory();
+        ItemStack[] inventoryBeforePurchase = snapshotInventory(villager);
         ItemStack remainder = villager.getInventory().addItem(bread);
         if (!remainder.isEmpty()) {
-            restoreInventory(inventoryBeforePurchase);
+            restoreInventory(villager, inventoryBeforePurchase);
             if (!bank.storeItemInLinkedChests(level, bread)) {
                 com.orangevillager61.emeraldcapitalism.util.EntityDropUtils.spawn(villager, level, bread);
             }
@@ -551,7 +601,7 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         return true;
     }
 
-    private ItemStack[] snapshotInventory() {
+    private ItemStack[] snapshotInventory(Villager villager) {
         ItemStack[] contents = new ItemStack[villager.getInventory().getContainerSize()];
         for (int slot = 0; slot < contents.length; slot++) {
             contents[slot] = villager.getInventory().getItem(slot).copy();
@@ -559,7 +609,7 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         return contents;
     }
 
-    private void restoreInventory(ItemStack[] contents) {
+    private void restoreInventory(Villager villager, ItemStack[] contents) {
         for (int slot = 0; slot < contents.length; slot++) {
             villager.getInventory().setItem(slot, contents[slot].copy());
         }
@@ -581,22 +631,22 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
                 quantity, side);
     }
 
-    private int breadSaleQuantity(ServerLevel level) {
+    private int breadSaleQuantity(ServerLevel level, Villager villager) {
         if (bank == null || !bank.isBreadDeliveriesEnabled()) {
             return 0;
         }
         int available = BankTargets.breadSaleQuantity(
-                countInventoryItem(Items.BREAD), bank.getFoodDays());
+                countInventoryItem(villager, Items.BREAD), bank.getFoodDays());
         return Math.min(available,
                 bank.getItemStorageCapacity(level, new ItemStack(Items.BREAD, available)));
     }
 
-    private int wheatSaleQuantity(ServerLevel level) {
+    private int wheatSaleQuantity(ServerLevel level, Villager villager) {
         if (bank == null || !bank.isRandomDeliveriesEnabled()
                 || villager.getVillagerData().getProfession() != VillagerProfession.FARMER) {
             return 0;
         }
-        int available = BankTargets.wheatSaleQuantity(countInventoryItem(Items.WHEAT));
+        int available = BankTargets.wheatSaleQuantity(countInventoryItem(villager, Items.WHEAT));
         if (available <= 0) {
             return 0;
         }
@@ -609,7 +659,7 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         return BankTargets.breadTarget(bank.getMarketPopulation(level), bank.getFoodDays());
     }
 
-    private int breadStorageCapacity() {
+    private int breadStorageCapacity(Villager villager) {
         int capacity = 0;
         for (int slot = 0; slot < villager.getInventory().getContainerSize(); slot++) {
             ItemStack stack = villager.getInventory().getItem(slot);
@@ -622,7 +672,7 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         return capacity;
     }
 
-    private boolean isInventoryFull() {
+    private boolean isInventoryFull(Villager villager) {
         // A partially filled stack still occupies a slot and can block a
         // different pickup, which is the condition this cleanup task repairs.
         for (int slot = 0; slot < villager.getInventory().getContainerSize(); slot++) {
@@ -638,45 +688,21 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
      * Vanilla rewrites {@code WALK_TARGET} every tick while a villager heads for a potential
      * job site, so a bank visit running alongside it turns the villager back and forth.
      */
-    private boolean isSeekingWorkstation() {
+    private static boolean isSeekingWorkstation(Villager villager) {
         return villager.getBrain().hasMemoryValue(MemoryModuleType.POTENTIAL_JOB_SITE);
     }
 
-    private boolean moveToBank() {
-        if (navigationTarget == null) {
-            return false;
-        }
-        return movement.submit(villager,
-                "emeraldcapitalism:inventory_bank_visit",
-                "inventory-bank-visit",
-                navigationTarget,
-                SPEED,
-                0,
-                "bank-deposit-v1",
-                "ground-ladder-v1",
-                MovementRequestManager.PRIORITY_WORK,
-                depositPos);
-    }
-
-    private boolean isAtBank() {
-        return bank != null && BankBlock.isAtDepositApproach(
+    private boolean isAtBank(Villager villager) {
+        return BankBlock.isAtDepositApproach(
                 bank.getBlockState(), bank.getBlockPos(), villager.position());
     }
 
-    private boolean isDailyCheckAvailable(ServerLevel level) {
+    private boolean isDailyCheckAvailable(ServerLevel level, Villager villager) {
         long timeOfDay = Math.floorMod(level.getDayTime(), DAY_LENGTH_TICKS);
-        return timeOfDay >= DAILY_CHECK_START_TICK
-                && timeOfDay < DAY_END_TICK
+        return timeOfDay < DAY_END_TICK
                 && dayIndex(level) != lastDailyCheckDay
                 && timeOfDay >= DAILY_CHECK_START_TICK
                 + Math.floorMod(villager.getUUID().getLeastSignificantBits(), DAILY_CHECK_SPAN_TICKS);
-    }
-
-    /** Reserves the daily window only after the selector has actually started the trip. */
-    private void reserveScheduledVisit(ServerLevel level) {
-        if (fullInventoryTrigger || isDailyCheckAvailable(level)) {
-            lastDailyCheckDay = dayIndex(level);
-        }
     }
 
     private static boolean isDaytime(ServerLevel level) {
@@ -687,31 +713,11 @@ public final class VillagerInventoryBankGoal extends Goal implements VillagerTas
         return Math.floorDiv(level.getDayTime(), DAY_LENGTH_TICKS);
     }
 
-    private boolean isWithinNightSafeBankDistance() {
-        if (bank == null) {
-            return false;
-        }
+    private boolean isWithinNightSafeBankDistance(Villager villager) {
         BlockPos bankPos = bank.getBlockPos();
         double deltaX = villager.getX() - (bankPos.getX() + 0.5D);
         double deltaZ = villager.getZ() - (bankPos.getZ() + 0.5D);
         return deltaX * deltaX + deltaZ * deltaZ
                 <= NIGHT_SAFE_BANK_DISTANCE * NIGHT_SAFE_BANK_DISTANCE;
-    }
-
-    private void finish(ServerLevel level, int cooldown) {
-        finish(level, cooldown, MovementRequestTerminationReason.FAILED);
-    }
-
-    private void finish(ServerLevel level, int cooldown,
-                        MovementRequestTerminationReason reason) {
-        finished = true;
-        terminationReason = reason;
-        if (level != null) {
-            nextActionTick = level.getGameTime() + cooldown;
-        }
-    }
-
-    private ServerLevel levelOrNull() {
-        return villager.level() instanceof ServerLevel level ? level : null;
     }
 }

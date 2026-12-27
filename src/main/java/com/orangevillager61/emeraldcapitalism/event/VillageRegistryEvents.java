@@ -6,7 +6,6 @@ import com.orangevillager61.emeraldcapitalism.block.BankBlock;
 import com.orangevillager61.emeraldcapitalism.block.entity.BankBlockEntity;
 import com.orangevillager61.emeraldcapitalism.block.entity.VillageManagerBlockEntity;
 import com.orangevillager61.emeraldcapitalism.entity.EmeraldGolem;
-import com.orangevillager61.emeraldcapitalism.entity.ai.VillagerInventoryBankGoal;
 import com.orangevillager61.emeraldcapitalism.entity.ai.EmeraldSmithProcessorGoal;
 import com.orangevillager61.emeraldcapitalism.entity.ai.EmeraldSmithGolemConstructionGoal;
 import com.orangevillager61.emeraldcapitalism.behavior.InteractWithFenceGateBehavior;
@@ -432,7 +431,6 @@ public class VillageRegistryEvents {
 
         // Profession-specific goals are present before profession assignment so
         // villagers that change profession after spawning/loading are covered as well.
-        injectVillagerInventoryBankGoal(villager);
         injectEmeraldSmithGolemConstructionGoal(villager);
         injectEmeraldSmithGoal(villager);
     }
@@ -443,18 +441,6 @@ public class VillageRegistryEvents {
             return;
         }
         getManager(serverLevel).handleVillagerRosterRefresh(villager);
-    }
-
-    /** Adds the once-daily/full-inventory bank delivery task to villagers when needed. */
-    private static void injectVillagerInventoryBankGoal(Villager villager) {
-        boolean hasGoal = villager.goalSelector.getAvailableGoals().stream()
-                .anyMatch(g -> g.getGoal() instanceof VillagerInventoryBankGoal);
-        if (!hasGoal) {
-            // Cleanup interrupts lower-priority profession work when a delivery
-            // becomes pending.
-            villager.goalSelector.addGoal(VillagerInventoryBankGoal.GOAL_PRIORITY,
-                    new VillagerInventoryBankGoal(villager));
-        }
     }
 
     /** Adds the Bank-backed Emerald Processor task to villagers when needed. */

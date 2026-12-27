@@ -45,7 +45,7 @@ import java.util.function.BooleanSupplier;
  * villagers, timed checkpoints judged from the world, and cleanup. Callers: the scenes
  * {@link BankerScene}, {@link LumberjackTreeScene}, {@link LumberjackFurnaceScene},
  * {@link FearScene}, {@link BeggingScene}, {@link WantedItemScene}, {@link RouteCapabilityScene},
- * {@link MayorCandidateFollowScene}, and {@link MayorDoorRepairScene}.
+ * {@link MayorCandidateFollowScene}, {@link MayorDoorRepairScene}, and {@link InventoryBankVisitScene}.
  */
 abstract class PenScene implements Scenario {
 
