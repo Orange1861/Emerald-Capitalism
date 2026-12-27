@@ -199,6 +199,22 @@
       "supportedEventAlternative": "No supported event exposes WalkNodeEvaluator's current context and mutable neighbor array."
     },
     {
+      "id": "villager-path-recompute",
+      "config": "src/main/resources/emeraldcapitalism.mixins.json",
+      "side": "server",
+      "auditMode": "gametest",
+      "mixins": [
+        "VillagerPathRecomputeMixin"
+      ],
+      "invariant": "A villager's path recompute keeps the destination of the route it is following; a path that was only searched cannot redirect it or set a stopped villager walking.",
+      "tests": [
+        "routecapabilitygametests.apathonlysearcheddoesnotredirectawalkingvillager"
+      ],
+      "target": "net.minecraft.world.entity.ai.navigation.PathNavigation#moveTo(Path, double) and #recomputePath",
+      "injectionPoint": "HEAD of both, cancelling a recompute only when a villager follows no path",
+      "supportedEventAlternative": "No NeoForge event observes or redirects a navigation path recompute."
+    },
+    {
       "id": "movement-request-sink",
       "config": "src/main/resources/emeraldcapitalism.mixins.json",
       "side": "server",

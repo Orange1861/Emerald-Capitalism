@@ -32,7 +32,8 @@ final class RouteCapabilityScene extends PenScene {
 
     static final String ID = "route_capabilities_manual";
     private static final int LIMIT = 2_400;
-    private static final int WALL_HEIGHT = 7;
+    /** Two above the highest thing a villager can stand on, so none steps onto a wall and leaves its lane. */
+    private static final int WALL_HEIGHT = 9;
     /** Rows of glass between the lanes. */
     private static final List<Integer> WALL_ROWS = List.of(0, 2, 4, 7, 9, 11, 13, 16, SIZE - 1);
     private static final int START_X = 2;
@@ -173,10 +174,12 @@ final class RouteCapabilityScene extends PenScene {
     private boolean arrived(Walker walker) {
         Villager villager = walker.villager();
         BlockPos feet = villager.blockPosition();
+        // Vanilla's path to a solid job site ends on top of it.
+        int rise = feet.getY() - walker.jobSite().getY();
         return villager.isAlive()
                 && villager.getBrain().getMemory(MemoryModuleType.JOB_SITE)
                 .map(site -> site.pos().equals(walker.jobSite())).orElse(false)
-                && feet.getY() == walker.jobSite().getY()
+                && (rise == 0 || rise == 1)
                 && feet.distSqr(walker.jobSite()) <= 4.0D
                 && !villager.onClimbable()
                 && VillagerLadderClaims.claimedColumn(villager) == null;

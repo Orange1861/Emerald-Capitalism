@@ -10,6 +10,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
+import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -113,6 +114,36 @@ public final class RouteCapabilityGameTests {
             helper.assertTrue(blocked[0], "the obstacle was never placed");
             helper.assertTrue(villager.blockPosition().equals(target), "not there yet: " + villager.blockPosition());
             villager.discard();
+        });
+    }
+
+    // A POI search computes paths it never follows; a door on the way then has the route recomputed.
+    @GameTest(template = "empty_20x3x20", batch = "ecap_route_recompute", timeoutTicks = 100)
+    public static void aPathOnlySearchedDoesNotRedirectAWalkingVillager(GameTestHelper helper) {
+        installCorridor(helper);
+        Villager villager = helper.spawnWithNoFreeWill(EntityType.VILLAGER, 5, 1, 1);
+        PathNavigation navigation = villager.getNavigation();
+        BlockPos destination = helper.absolutePos(new BlockPos(12, 1, 1));
+        BlockPos elsewhere = helper.absolutePos(new BlockPos(1, 1, 1));
+        // A recompute waits twenty ticks after the one before it, and a fresh world counts as one.
+        helper.runAfterDelay(25, () -> {
+            Path route = navigation.createPath(destination, 0);
+            helper.assertTrue(route != null && navigation.moveTo(route, 0.5D), "no route to walk");
+            helper.assertTrue(navigation.createPath(elsewhere, 0) != null, "the second search found nothing");
+            navigation.recomputePath();
+            Path recomputed = navigation.getPath();
+            helper.assertTrue(recomputed != null && recomputed != route, "the route was not recomputed");
+            helper.assertTrue(recomputed.getTarget().equals(destination),
+                    "the villager was redirected to " + recomputed.getTarget());
+
+            navigation.stop();
+            navigation.createPath(elsewhere, 0);
+            helper.runAfterDelay(25, () -> {
+                navigation.recomputePath();
+                helper.assertTrue(navigation.getPath() == null, "a searched path set a stopped villager walking");
+                villager.discard();
+                helper.succeed();
+            });
         });
     }
 

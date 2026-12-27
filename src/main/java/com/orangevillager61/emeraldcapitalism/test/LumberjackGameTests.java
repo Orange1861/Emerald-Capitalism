@@ -31,12 +31,18 @@ import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.schedule.Activity;
+import net.minecraft.world.entity.schedule.Schedule;
+import net.minecraft.world.entity.schedule.ScheduleBuilder;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
@@ -671,20 +677,41 @@ public final class LumberjackGameTests {
     @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_interrupt_trade", timeoutTicks = 2_000)
     public static void tradingStopsTheLumberjacksWorkAndWorkResumes(GameTestHelper helper) {
         Player player = helper.makeMockPlayer(GameType.SURVIVAL);
-        interruptionTest(helper, "trading",
+        interruptionTest(helper, "trading", Activity.WORK,
                 lumberjack -> lumberjack.setTradingPlayer(player),
                 lumberjack -> lumberjack.setTradingPlayer(null));
     }
 
     @GameTest(template = "empty_20x3x20", batch = "ecap_lumberjack_interrupt_sleep", timeoutTicks = 2_000)
     public static void sleepStopsTheLumberjacksWorkAndWorkResumes(GameTestHelper helper) {
-        interruptionTest(helper, "sleep", lumberjack -> {
-            lumberjack.startSleeping(lumberjack.blockPosition());
+        // A real bed: without one the villager wakes on its next tick, still raised to mattress height.
+        BlockPos[] bed = {null};
+        interruptionTest(helper, "sleep", Activity.REST, lumberjack -> {
+            bed[0] = lumberjack.blockPosition();
+            placeBed(helper.getLevel(), bed[0]);
+            lumberjack.startSleeping(bed[0]);
             lumberjack.getBrain().setActiveActivityIfPossible(Activity.REST);
         }, lumberjack -> {
+            helper.assertTrue(lumberjack.isSleeping(), "the lumberjack did not stay asleep");
             lumberjack.stopSleeping();
+            // Taken away again, so no later test's villager claims it.
+            removeBed(helper.getLevel(), bed[0]);
             lumberjack.getBrain().setActiveActivityIfPossible(Activity.WORK);
         });
+    }
+
+    private static void placeBed(ServerLevel level, BlockPos foot) {
+        BlockState bed = Blocks.RED_BED.defaultBlockState().setValue(BedBlock.FACING, Direction.SOUTH);
+        // Skip shape updates so neither half sees a missing partner while the other is placed.
+        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+        level.setBlock(foot, bed.setValue(BedBlock.PART, BedPart.FOOT), flags);
+        level.setBlock(foot.south(), bed.setValue(BedBlock.PART, BedPart.HEAD), flags);
+    }
+
+    private static void removeBed(ServerLevel level, BlockPos foot) {
+        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+        level.setBlock(foot, Blocks.AIR.defaultBlockState(), flags);
+        level.setBlock(foot.south(), Blocks.AIR.defaultBlockState(), flags);
     }
 
     // ------------------------------------------------------------------ furnace stages
@@ -975,12 +1002,12 @@ public final class LumberjackGameTests {
      * game tick, so the activity is under the test's control. The behavior is never ticked directly.
      */
     private static void interruptionTest(GameTestHelper helper, Activity interrupting) {
-        interruptionTest(helper, interrupting.toString(),
+        interruptionTest(helper, interrupting.toString(), interrupting,
                 lumberjack -> lumberjack.getBrain().setActiveActivityIfPossible(interrupting),
                 lumberjack -> lumberjack.getBrain().setActiveActivityIfPossible(Activity.WORK));
     }
 
-    private static void interruptionTest(GameTestHelper helper, String interrupting,
+    private static void interruptionTest(GameTestHelper helper, String interrupting, Activity during,
                                          Consumer<Villager> begin, Consumer<Villager> end) {
         prepareWork(helper);
         buildTree(helper, TREE_BASE, 6);
@@ -990,14 +1017,22 @@ public final class LumberjackGameTests {
         lumberjack.getBrain().setActiveActivityIfPossible(Activity.WORK);
         driveUntil(helper, lumberjack, 400, () -> running(lumberjack),
                 "the lumberjack's work never started", () -> {
+                    // The interrupting packages reapply the schedule (rest on every pass, panic and raid
+                    // once calm), which at work time would end the interruption under the test.
+                    Schedule usual = lumberjack.getBrain().getSchedule();
+                    lumberjack.getBrain().setSchedule(
+                            new ScheduleBuilder(new Schedule()).changeActivityAt(10, during).build());
                     begin.accept(lumberjack);
                     // The Brain stops a behavior of the old activity on its next tick.
                     driveFor(helper, lumberjack, 2, () -> null, () ->
-                            driveFor(helper, lumberjack, 40, () -> running(lumberjack)
+                            driveFor(helper, lumberjack, 40, () -> !lumberjack.getBrain().isActive(during)
+                                    ? interrupting + " did not last"
+                                    : running(lumberjack)
                                     ? "the work behavior kept running during " + interrupting
                                     : ownsWalkTarget(lumberjack)
                                     ? "the lumberjack left a walk target during " + interrupting
                                     : null, () -> {
+                                lumberjack.getBrain().setSchedule(usual);
                                 end.accept(lumberjack);
                                 // The Brain leaves a behavior of the old activity running, and with the AI
                                 // off nothing consumes the walk target it keeps writing (a hiding
