@@ -43,9 +43,14 @@ public final class FarmVillageBuildingProvider implements VillageBuildingProvide
         if (context.farmSavedData().hasFarmJournal(center)) {
             return replayJournaledFarms(context, center, cache);
         }
-        List<FarmPlacement> sites = context.farmSiteSelector().findSites(
-                context.level(), context.structureCenter(), context.biomeType(),
-                context.villageBox(), context.pieces(), context.chunkLoadBudget(), cache);
+        VillageFarmSiteSelector selector = context.farmSiteSelector();
+        VillageFarmSiteSelector.SiteSearch search = selector.prepareSiteSearch(
+                context.level(), center, context.biomeType());
+        if (search == null) {
+            return List.of();
+        }
+        List<FarmPlacement> sites = allSites(selector, VillageTerrain.live(context.level()), search, center,
+                context.biomeType(), context.villageBox(), context.pieces(), cache, plannedRoads(context));
         List<PlannedFarm> result = new ArrayList<>(sites.size());
         for (FarmPlacement site : sites) {
             result.add(new PlannedFarm(site, sites, center, cache));
@@ -82,15 +87,35 @@ public final class FarmVillageBuildingProvider implements VillageBuildingProvide
         String biomeType = context.biomeType();
         BoundingBox villageBox = context.villageBox();
         List<net.minecraft.world.level.levelgen.structure.StructurePiece> pieces = context.pieces();
+        VillageRoadPathGenerator.PreparedVillageRoads roads = plannedRoads(context);
         return VillagePlanningWorker.planningTask(context, "Farm", terrain -> {
-            List<FarmPlacement> sites = selector.findSites(terrain, search, center, biomeType,
-                    villageBox, pieces, cache);
+            List<FarmPlacement> sites = allSites(selector, terrain, search, center, biomeType,
+                    villageBox, pieces, cache, roads);
             List<PlannedFarm> planned = new ArrayList<>(sites.size());
             for (FarmPlacement site : sites) {
                 planned.add(new PlannedFarm(site, sites, center, cache));
             }
             return planned;
         });
+    }
+
+    /** The streets farm roads will be planned to, or null when farms get no roads. */
+    private static VillageRoadPathGenerator.PreparedVillageRoads plannedRoads(VillageGenerationContext context) {
+        return Config.outskirtFarmsPathsEnabled.get() ? context.preparedRoadsWithReservations() : null;
+    }
+
+    /** The mod's farms first, then small vanilla farms in whatever gaps remain. */
+    private List<FarmPlacement> allSites(
+            VillageFarmSiteSelector selector, VillageTerrain terrain, VillageFarmSiteSelector.SiteSearch search,
+            BlockPos center, String biomeType, BoundingBox villageBox,
+            List<net.minecraft.world.level.levelgen.structure.StructurePiece> pieces,
+            VillageFarmSiteSelector.VillageSpatialCache cache,
+            VillageRoadPathGenerator.PreparedVillageRoads roads) {
+        List<FarmPlacement> sites = new ArrayList<>(
+                selector.findSites(terrain, search, center, biomeType, villageBox, pieces, cache));
+        sites.addAll(selector.findInfillSites(terrain, search, villageBox, cache, sites,
+                roads == null ? null : pathGenerator.roadsFor(terrain, center, pieces, biomeType, roads)));
+        return sites;
     }
 
     /** The journaled farms that still need placing, at their original sites. */
@@ -172,7 +197,7 @@ public final class FarmVillageBuildingProvider implements VillageBuildingProvide
             VillageFarmSavedData farms = context.farmSavedData();
             return JournaledFarmTask.begin(farms, villageCenter, plannedSet, placement,
                     placer.createPlacementTask(context.level(), placement, context.biomeType(),
-                            context.chunkLoadBudget(), spatialCache),
+                            context.chunkLoadBudget(), spatialCache, plannedSet),
                     () -> farms.flushNow(context.level()));
         }
 

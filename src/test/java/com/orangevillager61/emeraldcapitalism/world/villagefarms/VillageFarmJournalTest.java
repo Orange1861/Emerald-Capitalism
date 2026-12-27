@@ -38,6 +38,17 @@ class VillageFarmJournalTest {
     }
 
     @Test
+    void aGapFarmIsRememberedAsOneAndOlderEntriesAreNot() {
+        FarmPlacement gap = new FarmPlacement(CENTER, ResourceLocation.parse("minecraft:farm"),
+                ResourceLocation.parse("minecraft:farm_plains"), Rotation.NONE, 7, 9, true);
+        CompoundTag tag = (CompoundTag) FarmPlacement.CODEC.encodeStart(NbtOps.INSTANCE, gap).getOrThrow();
+        assertEquals(gap, FarmPlacement.CODEC.parse(NbtOps.INSTANCE, tag).getOrThrow());
+
+        tag.remove("infill");
+        assertFalse(FarmPlacement.CODEC.parse(NbtOps.INSTANCE, tag).getOrThrow().infill());
+    }
+
+    @Test
     void aVillageWithNoJournalIsResolved() {
         VillageFarmSavedData data = new VillageFarmSavedData();
         assertTrue(data.farmsResolved(CENTER));

@@ -28,7 +28,7 @@ import com.orangevillager61.emeraldcapitalism.util.ModIds;
 import com.orangevillager61.emeraldcapitalism.world.village.naming.data.RootLexiconRegistry;
 import com.orangevillager61.emeraldcapitalism.world.village.books.LibraryBookRegistry;
 import com.orangevillager61.emeraldcapitalism.world.village.VillageTemplateWarmup;
-import com.orangevillager61.emeraldcapitalism.world.villagefarms.VillageFarmPoolReplacer;
+import com.orangevillager61.emeraldcapitalism.world.villagefarms.VillageFarmComposterStripper;
 import com.orangevillager61.emeraldcapitalism.world.village.pipeline.VillageGenerationPipeline;
 import org.slf4j.Logger;
 
@@ -79,7 +79,7 @@ public class EmeraldCapitalism {
 
     @SubscribeEvent
     public void onServerAboutToStart(ServerAboutToStartEvent event) {
-        VillageFarmPoolReplacer.replaceVanillaFarms(event.getServer().registryAccess());
+        VillageFarmComposterStripper.stripComposters(event.getServer().registryAccess());
     }
 
     @SubscribeEvent

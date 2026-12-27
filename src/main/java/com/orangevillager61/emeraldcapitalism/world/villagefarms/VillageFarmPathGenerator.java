@@ -43,6 +43,29 @@ public final class VillageFarmPathGenerator {
     }
 
     /**
+     * The roads farms would get, for choosing sites before any farm is built: each
+     * farm's footprint is already an obstacle, at the height it will be leveled to.
+     */
+    public VillageFarmSiteSelector.FarmRoads roadsFor(
+            VillageTerrain terrain, BlockPos villageCenter, List<StructurePiece> pieces, String biomeType,
+            VillageRoadPathGenerator.PreparedVillageRoads preparedRoads) {
+        return (farm, farms) -> {
+            int[] heights = new int[farm.footprintX() * farm.footprintZ()];
+            for (int dx = 0; dx < farm.footprintX(); dx++) {
+                for (int dz = 0; dz < farm.footprintZ(); dz++) {
+                    heights[dx * farm.footprintZ() + dz] = VillageFarmSiteSelector.groundHeight(
+                            terrain, farm.origin().getX() + dx, farm.origin().getZ() + dz);
+                }
+            }
+            PlacedFarmInfo planned = new PlacedFarmInfo(farm.origin().getX(), farm.origin().getZ(),
+                    FarmSiteLeveling.platformY(heights), farm.footprintX(), farm.footprintZ(), 1);
+            VillageRoadPathGenerator.PlannedPath path = planPath(terrain, planned, villageCenter, pieces,
+                    biomeType, preparedRoads.withAdditionalBuildings(farms), null);
+            return path == null ? null : path.reservedSurfaceCells();
+        };
+    }
+
+    /**
      * Plans a farm connector for the shared pipeline without mutating the world.
      * Farms are often cut into a slope, sit beside water or touch a house, so one
      * search starts from entrances along every edge at once and aims for the
@@ -61,9 +84,22 @@ public final class VillageFarmPathGenerator {
                 .toList();
         BlockPos farmCenter = new BlockPos(farm.originX() + farm.footprintX() / 2, farm.placementY(),
                 farm.originZ() + farm.footprintZ() / 2);
-        return roadPathGenerator.planFarmConnection(terrain, connectionEntrances, farmCenter, pieces,
-                biomeType, preparedRoads, loadBudget);
+        VillageRoadPathGenerator.PlannedPath path = roadPathGenerator.planFarmConnection(terrain,
+                connectionEntrances, farmCenter, pieces, biomeType, preparedRoads, loadBudget);
+        if (path == null) {
+            return null;
+        }
+        Direction inward = entrances.stream()
+                .filter(entrance -> entrance.start().equals(path.pathStart()))
+                .findFirst()
+                .orElseThrow()
+                .direction()
+                .getOpposite();
+        return roadPathGenerator.extendIntoFarm(terrain, path, inward, farm.placementY(), MAX_OPEN_STRIP);
     }
+
+    /** Widest strip of plain ground a farm template leaves between its footprint edge and the farm. */
+    private static final int MAX_OPEN_STRIP = 3;
 
     /** Spacing of the entrances along each farm edge. */
     private static final int ENTRANCE_SPACING = 3;

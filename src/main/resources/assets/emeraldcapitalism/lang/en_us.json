@@ -171,6 +171,9 @@
   "emeraldcapitalism.configuration.advanced.outskirtFarms.maxCount": "Max Farm Count",
   "emeraldcapitalism.configuration.advanced.outskirtFarms.maxCount.tooltip": "Maximum number of outskirt farms to place per village.",
 
+  "emeraldcapitalism.configuration.advanced.outskirtFarms.infillCount": "Gap Farm Count",
+  "emeraldcapitalism.configuration.advanced.outskirtFarms.infillCount.tooltip": "Small vanilla farms, without composters, fitted between village buildings.",
+
   "emeraldcapitalism.configuration.advanced.outskirtFarms.pathsEnabled": "Enable Farm Paths",
   "emeraldcapitalism.configuration.advanced.outskirtFarms.pathsEnabled.tooltip": "Enable dirt path generation connecting outskirt farms to the village.",
 

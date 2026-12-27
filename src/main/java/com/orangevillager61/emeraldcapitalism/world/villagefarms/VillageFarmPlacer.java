@@ -92,7 +92,15 @@ public class VillageFarmPlacer {
     public FarmPlacementTask createPlacementTask(ServerLevel level, FarmPlacement placement,
                                                  String biomeType, ChunkLoadBudget budget,
                                                  VillageFarmSiteSelector.VillageSpatialCache spatialCache) {
-        return new FarmPlacementTask(level, placement, biomeType, budget, spatialCache);
+        return createPlacementTask(level, placement, biomeType, budget, spatialCache, List.of());
+    }
+
+    /** As above, keeping this farm's landscaping off the {@code neighbours} planned with it. */
+    public FarmPlacementTask createPlacementTask(ServerLevel level, FarmPlacement placement,
+                                                 String biomeType, ChunkLoadBudget budget,
+                                                 VillageFarmSiteSelector.VillageSpatialCache spatialCache,
+                                                 List<FarmPlacement> neighbours) {
+        return new FarmPlacementTask(level, placement, biomeType, budget, spatialCache, neighbours);
     }
 
     /** Incremental farm placement, terrain adaptation, and template cleanup job. */
@@ -126,7 +134,7 @@ public class VillageFarmPlacer {
         private final String biomeType;
         private final ChunkLoadBudget budget;
         private final VillageFarmSiteSelector.VillageSpatialCache spatialCache;
-        private final List<Integer> medianSamples = new ArrayList<>();
+        private final List<FarmPlacement> neighbours;
         private final List<TerrainColumn> terrainColumns = new ArrayList<>();
         private final List<BlockPos> waterPositions = new ArrayList<>();
 
@@ -174,12 +182,13 @@ public class VillageFarmPlacer {
 
         private FarmPlacementTask(ServerLevel level, FarmPlacement placement, String biomeType,
                                   ChunkLoadBudget budget,
-                                  VillageFarmSiteSelector.VillageSpatialCache spatialCache) {
+                                  VillageFarmSiteSelector.VillageSpatialCache spatialCache, List<FarmPlacement> neighbours) {
             this.level = level;
             this.placement = placement;
             this.biomeType = biomeType;
             this.budget = budget;
             this.spatialCache = spatialCache;
+            this.neighbours = List.copyOf(neighbours);
         }
 
         @Override
@@ -272,15 +281,16 @@ public class VillageFarmPlacer {
 
         private boolean captureSurface() {
             int processed = 0;
+            com.orangevillager61.emeraldcapitalism.world.village.VillageTerrain ground =
+                    com.orangevillager61.emeraldcapitalism.world.village.VillageTerrain.live(level);
             while (captureDx < placement.footprintX() && processed < SURFACE_COLUMNS_PER_TICK) {
-                int height = level.getHeight(Heightmap.Types.WORLD_SURFACE,
-                        placement.origin().getX() + captureDx,
-                        placement.origin().getZ() + captureDz) - 1;
-                capturedHeights[captureDx * placement.footprintZ() + captureDz] = height;
-                capturedMaxHeight = Math.max(capturedMaxHeight, height);
-                if ((captureDx & 1) == 0 && (captureDz & 1) == 0) {
-                    medianSamples.add(height);
-                }
+                int x = placement.origin().getX() + captureDx;
+                int z = placement.origin().getZ() + captureDz;
+                capturedHeights[captureDx * placement.footprintZ() + captureDz] =
+                        VillageFarmSiteSelector.groundHeight(ground, x, z);
+                // Clearing above the farm still has to reach the top of any tree.
+                capturedMaxHeight = Math.max(capturedMaxHeight,
+                        level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1);
                 captureDz++;
                 if (captureDz >= placement.footprintZ()) {
                     captureDz = 0;
@@ -291,9 +301,8 @@ public class VillageFarmPlacer {
             if (captureDx < placement.footprintX()) {
                 return false;
             }
-            Collections.sort(medianSamples);
             surfaceSnapshot = new SurfaceSnapshot(capturedHeights, placement.footprintZ(),
-                    medianSamples.get(medianSamples.size() / 2), capturedMaxHeight);
+                    FarmSiteLeveling.platformY(capturedHeights), capturedMaxHeight);
             phase = Phase.PREPARE_TERRAIN;
             return false;
         }
@@ -308,25 +317,96 @@ public class VillageFarmPlacer {
                             surfaceSnapshot.placementY()));
                 }
             }
-            if (terrain.hilly) {
-                int buffer = 3;
-                for (int bx = originX - buffer; bx < originX + placement.footprintX() + buffer; bx++) {
-                    for (int bz = originZ - buffer; bz < originZ + placement.footprintZ() + buffer; bz++) {
-                        if (bx >= originX && bx < originX + placement.footprintX()
-                                && bz >= originZ && bz < originZ + placement.footprintZ()) {
-                            continue;
-                        }
-                        int surfaceY = level.getHeight(Heightmap.Types.WORLD_SURFACE, bx, bz) - 1;
-                        int diff = surfaceY - surfaceSnapshot.placementY();
-                        if (Math.abs(diff) > 1) {
-                            terrainColumns.add(new TerrainColumn(bx, bz, surfaceY,
-                                    surfaceSnapshot.placementY() + diff / 2));
+            addGradedColumns(originX, originZ);
+            phase = Phase.LEVEL_TERRAIN;
+            return false;
+        }
+
+        /** Slopes the natural ground around the farm to its platform, so leveling leaves no cliff. */
+        private void addGradedColumns(int originX, int originZ) {
+            com.orangevillager61.emeraldcapitalism.world.village.VillageTerrain ground =
+                    com.orangevillager61.emeraldcapitalism.world.village.VillageTerrain.live(level);
+            List<BoundingBox> protectedBoxes = new ArrayList<>(spatialCache.protectedBoxes());
+            for (FarmPlacement other : neighbours) {
+                if (!other.origin().equals(placement.origin())) {
+                    protectedBoxes.add(new BoundingBox(other.origin().getX(), 0, other.origin().getZ(),
+                            other.origin().getX() + other.footprintX() - 1, 0,
+                            other.origin().getZ() + other.footprintZ() - 1));
+                }
+            }
+            int platformY = surfaceSnapshot.placementY();
+            // A gap farm only takes nearly flat ground, and must not reshape the village around it.
+            int reach = placement.infill() ? 2 : FarmSiteLeveling.GRADE_RADIUS;
+            int maxX = originX + placement.footprintX() - 1;
+            int maxZ = originZ + placement.footprintZ() - 1;
+            for (int bx = originX - reach; bx <= maxX + reach; bx++) {
+                for (int bz = originZ - reach; bz <= maxZ + reach; bz++) {
+                    int dx = Math.max(0, Math.max(originX - bx, bx - maxX));
+                    int dz = Math.max(0, Math.max(originZ - bz, bz - maxZ));
+                    int distance = (int) Math.round(Math.sqrt(dx * dx + dz * dz));
+                    if (distance == 0 || distance > reach || !level.hasChunk(bx >> 4, bz >> 4)
+                            || isProtected(protectedBoxes, bx, bz)) {
+                        continue;
+                    }
+                    int groundY = VillageFarmSiteSelector.groundHeight(ground, bx, bz);
+                    int targetY = FarmSiteLeveling.gradedHeight(groundY, platformY, distance);
+                    if (targetY == groundY) {
+                        continue;
+                    }
+                    int topY = level.getHeight(Heightmap.Types.WORLD_SURFACE, bx, bz) - 1;
+                    if (canGrade(bx, bz, groundY, topY, targetY)) {
+                        // A cut takes everything above the new ground with it, trees included.
+                        terrainColumns.add(new TerrainColumn(bx, bz, targetY < groundY ? topY : groundY, targetY));
+                    }
+                }
+            }
+        }
+
+        private boolean isProtected(List<BoundingBox> boxes, int x, int z) {
+            for (BoundingBox box : boxes) {
+                if (x >= box.minX() && x <= box.maxX() && z >= box.minZ() && z <= box.maxZ()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** Only natural, dry ground with nothing built on it is reshaped. */
+        private boolean canGrade(int x, int z, int groundY, int topY, int targetY) {
+            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+            if (!isNaturalGround(level.getBlockState(pos.set(x, groundY, z)))) {
+                return false;
+            }
+            for (int y = groundY + 1; y <= topY; y++) {
+                BlockState above = level.getBlockState(pos.set(x, y, z));
+                if (!above.getFluidState().isEmpty() || !(above.canBeReplaced()
+                        || above.is(net.minecraft.tags.BlockTags.LOGS)
+                        || above.is(net.minecraft.tags.BlockTags.LEAVES)
+                        || above.is(net.minecraft.tags.BlockTags.FLOWERS))) {
+                    return false;
+                }
+            }
+            if (targetY < groundY) {
+                // Cutting beside water would let it pour into the cut.
+                for (net.minecraft.core.Direction side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                    for (int y = targetY + 1; y <= groundY + 1; y++) {
+                        if (!level.getBlockState(pos.set(x + side.getStepX(), y, z + side.getStepZ()))
+                                .getFluidState().isEmpty()) {
+                            return false;
                         }
                     }
                 }
             }
-            phase = Phase.LEVEL_TERRAIN;
-            return false;
+            return true;
+        }
+
+        private boolean isNaturalGround(BlockState state) {
+            return state.is(net.minecraft.tags.BlockTags.DIRT)
+                    || state.is(net.minecraft.tags.BlockTags.SAND)
+                    || state.is(net.minecraft.tags.BlockTags.BASE_STONE_OVERWORLD)
+                    || state.is(net.minecraft.tags.BlockTags.TERRACOTTA)
+                    || state.is(Blocks.GRAVEL) || state.is(Blocks.CLAY) || state.is(Blocks.SNOW_BLOCK)
+                    || state.is(Blocks.SANDSTONE) || state.is(Blocks.RED_SANDSTONE);
         }
 
         private boolean levelTerrainStep() {
@@ -382,6 +462,11 @@ public class VillageFarmPlacer {
             int maxZ = placement.origin().getZ() + placement.footprintZ() + 1;
             while (clearX < maxX && remaining > 0) {
                 while (clearZ < maxZ && remaining > 0) {
+                    boolean perimeter = clearX < placement.origin().getX() || clearX >= maxX - 1
+                            || clearZ < placement.origin().getZ() || clearZ >= maxZ - 1;
+                    if (perimeter && clearY == surfaceSnapshot.placementY() + 1) {
+                        clearY++;
+                    }
                     while (clearY <= clearTo && remaining > 0) {
                         BlockPos pos = new BlockPos(clearX, clearY++, clearZ);
                         BlockState state = level.getBlockState(pos);
@@ -439,8 +524,15 @@ public class VillageFarmPlacer {
             // As in village generation: empty template cells keep the leveled ground instead of
             // digging into it, and a structure block saved with the template is not placed.
             settings.addProcessor(BlockIgnoreProcessor.STRUCTURE_AND_AIR);
+            int sink = 0;
+            if (placement.infill()) {
+                settings.addProcessor(new BlockIgnoreProcessor(List.of(Blocks.COMPOSTER)));
+                // Some vanilla farms stand on layers that belong below ground.
+                sink = template.filterBlocks(BlockPos.ZERO, new StructurePlaceSettings(), Blocks.FARMLAND)
+                        .stream().mapToInt(info -> info.pos().getY()).min().orElse(0);
+            }
             BlockPos desiredMinCorner = new BlockPos(placement.origin().getX(),
-                    surfaceSnapshot.placementY(), placement.origin().getZ());
+                    surfaceSnapshot.placementY() - sink, placement.origin().getZ());
             placePos = StructureTemplate.getZeroPositionWithTransform(
                     desiredMinCorner, Mirror.NONE, placement.rotation(),
                     template.getSize().getX(), template.getSize().getZ());
@@ -679,7 +771,7 @@ public class VillageFarmPlacer {
             if (verifyX < maxX) {
                 return false;
             }
-            if (composterCount == 0) {
+            if (composterCount == 0 && !placement.infill()) {
                 EmeraldCapitalism.LOGGER.warn(
                         "[ECAP] Farm at ({}, {}, {}) contains no composters, farmers may not be able to claim this as a job site",
                         placement.origin().getX(), surfaceSnapshot.placementY(), placement.origin().getZ());

@@ -219,8 +219,79 @@ public final class VillageRoadPathGenerator {
                                           String biomeType,
                                           PreparedVillageRoads preparedRoads,
                                           ChunkLoadBudget sharedLoadBudget) {
+        PlannedPath beside = streetBesideEntrance(terrain, entrances, biomeType, preparedRoads);
+        if (beside != null) {
+            return beside;
+        }
         return planConnection(terrain, entrances, pathTargetHint, villagePieces, biomeType,
                 FARM_PROFILE, preparedRoads, sharedLoadBudget, true, NO_DEADLINE);
+    }
+
+    /**
+     * An empty connector for a farm that already borders a street: there is no road to
+     * route, only the farm's own open strip left to pave. A route search would reject
+     * every street here as too close to lead anywhere.
+     */
+    @Nullable
+    private PlannedPath streetBesideEntrance(VillageTerrain terrain, List<ConnectionEntrance> entrances,
+                                             String biomeType, @Nullable PreparedVillageRoads roads) {
+        if (roads == null) {
+            return null;
+        }
+        for (ConnectionEntrance entrance : entrances) {
+            BlockPos start = entrance.pathStart();
+            StreetCell street = roads.streetByColumn().get(columnKey(start.getX(), start.getZ()));
+            if (street == null || Math.abs(street.pos().getY() - start.getY()) > 1
+                    || !terrain.hasChunk(start.getX() >> 4, start.getZ() >> 4)) {
+                continue;
+            }
+            Block surface = terrain.getBlockState(street.pos()).getBlock();
+            if (isStreetSurface(surface)) {
+                return new PlannedPath(List.of(), List.of(),
+                        VillagePathBlocks.matchingStreet(surface, biomeType), roads.bridgeBlocks(biomeType),
+                        FARM_PROFILE.connectionType(), FARM_PROFILE.pathWidth(), start, street.pos());
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Continues a planned farm connector into the farm's footprint. A farm template can
+     * leave plain ground around the farm, and the route stops at the footprint edge, so
+     * each column of the road is paved on until it meets the farm itself.
+     *
+     * @param inward  direction from the connector's entrance into the footprint
+     * @param floorY  height the farm was leveled to
+     * @param maxRows most rows of open ground to pave
+     */
+    public PlannedPath extendIntoFarm(VillageTerrain terrain, PlannedPath path, Direction inward,
+                                      int floorY, int maxRows) {
+        List<PlannedPathCell> cells = new ArrayList<>(path.cells);
+        int firstWidthOffset = -(path.pathWidth / 2);
+        for (int width = firstWidthOffset; width < firstWidthOffset + path.pathWidth; width++) {
+            BlockPos edge = inward.getAxis() == Direction.Axis.X
+                    ? path.pathStart.offset(0, 0, width)
+                    : path.pathStart.offset(width, 0, 0);
+            for (int row = 1; row <= maxRows; row++) {
+                BlockPos column = edge.relative(inward, row);
+                BlockPos ground = new BlockPos(column.getX(), floorY, column.getZ());
+                if (!terrain.hasChunk(ground.getX() >> 4, ground.getZ() >> 4)) {
+                    break;
+                }
+                BlockState state = terrain.getBlockState(ground);
+                BlockState above = terrain.getBlockState(ground.above());
+                // Farmland, a border, a fence or paving already there ends the strip.
+                if (!isUsablePathSurface(state) || isStreetSurface(state.getBlock())
+                        || isConnectorSurface(state) || !above.getFluidState().isEmpty()
+                        || !above.canBeReplaced()) {
+                    break;
+                }
+                cells.add(new PlannedPathCell(ground, above.is(Blocks.SNOW) ? ground.above() : null,
+                        CellKind.PATH, floorY));
+            }
+        }
+        return new PlannedPath(List.copyOf(cells), path.decorations, path.pathBlocks, path.bridgeBlocks,
+                path.connectionType, path.pathWidth, path.pathStart, path.target);
     }
 
     /** Plans a compact library connector using the same bounded street search as farms. */
@@ -2122,6 +2193,11 @@ public final class VillageRoadPathGenerator {
             this.pathWidth = pathWidth;
             this.pathStart = pathStart;
             this.target = target;
+        }
+
+        /** The column the connector starts in, just outside what it connects. */
+        public BlockPos pathStart() {
+            return pathStart;
         }
 
         public List<BlockPos> reservedSurfaceCells() {

@@ -358,7 +358,13 @@ public class Config {
             .comment("Maximum number of outskirt farms to place per village.",
                      "Caps the dynamic count (base + perChunk * chunks).")
             .translation("emeraldcapitalism.configuration.advanced.outskirtFarms.maxCount")
-            .defineInRange("advanced.outskirtFarms.maxCount", 8, 1, 32);
+            .defineInRange("advanced.outskirtFarms.maxCount", 12, 1, 32);
+
+    public static ModConfigSpec.IntValue outskirtFarmsInfillCount = BUILDER
+            .comment("Maximum number of small vanilla farms, without composters, to fit into",
+                     "the gaps between a village's buildings. They take no building slot.")
+            .translation("emeraldcapitalism.configuration.advanced.outskirtFarms.infillCount")
+            .defineInRange("advanced.outskirtFarms.infillCount", 8, 0, 32);
 
 
     public static ModConfigSpec.BooleanValue outskirtFarmsPathsEnabled = BUILDER

@@ -15,6 +15,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.BlockGetter;
@@ -42,6 +43,21 @@ import java.util.*;
 public class VillageFarmSiteSelector {
     /** Blocks kept clear between two outskirt farms, one connector road wide. */
     private static final int FARM_SPACING = 3;
+    /** Width of the band around a farm that must not stand above it as a wall. */
+    private static final int WALL_CHECK_MARGIN = 2;
+    /** Outskirt farms every village is given, wherever the ground allows them at all. */
+    public static final int MIN_FARMS = 3;
+    /** How far past the village bounds the minimum-farm search looks; the terrain preload covers it. */
+    private static final int FALLBACK_REACH = 28;
+    private static final int FALLBACK_STEP = 4;
+    /** Blocks between gap farms and each other; the mod's farms keep the wider {@link #FARM_SPACING}. */
+    private static final int INFILL_SPACING = 2;
+    private static final int INFILL_STEP = 2;
+    private static final long INFILL_SEED = 0x6761706661726d73L;
+    /** Gap sites without a road tried before a village is taken to be full. */
+    private static final int MAX_UNREACHABLE_GAPS = 40;
+    /** Blocks scanned down through a tree to find the ground under it. */
+    private static final int MAX_TREE_SCAN = 10;
 
     private static final Map<String, List<FarmTemplate>> BIOME_FARMS = new HashMap<>();
     private static final int[][] PATH_CLEAR_DIRECTIONS = {
@@ -60,18 +76,30 @@ public class VillageFarmSiteSelector {
                 new FarmTemplate("emeraldcapitalism:village/desert/houses/desert_farm_2", "minecraft:farm_desert")
         ));
         BIOME_FARMS.put("SAVANNA", List.of(
+                new FarmTemplate("emeraldcapitalism:village/savanna/houses/savanna_large_farm_1", "minecraft:farm_savanna"),
                 new FarmTemplate("emeraldcapitalism:village/savanna/houses/savanna_large_farm_2", "minecraft:farm_savanna")
         ));
-        // Taiga and snowy use vanilla farms until the mod has its own for them.
+        // The mod has no small taiga farm of its own.
         BIOME_FARMS.put("TAIGA", List.of(
-                new FarmTemplate("minecraft:village/taiga/houses/taiga_large_farm_1", "minecraft:farm_taiga"),
-                new FarmTemplate("minecraft:village/taiga/houses/taiga_large_farm_2", "minecraft:farm_taiga"),
+                new FarmTemplate("emeraldcapitalism:village/taiga/houses/taiga_large_farm_1", "minecraft:farm_taiga"),
                 new FarmTemplate("minecraft:village/taiga/houses/taiga_small_farm_1", "minecraft:farm_taiga")
         ));
         BIOME_FARMS.put("SNOWY", List.of(
-                new FarmTemplate("minecraft:village/snowy/houses/snowy_farm_1", "minecraft:farm_snowy"),
-                new FarmTemplate("minecraft:village/snowy/houses/snowy_farm_2", "minecraft:farm_snowy")
+                new FarmTemplate("emeraldcapitalism:village/snowy/houses/snowy_farm_1", "minecraft:farm_snowy")
         ));
+    }
+
+    /** Small vanilla farms fitted into the gaps a village leaves between its buildings. */
+    private static final Map<String, List<FarmTemplate>> INFILL_FARMS = Map.of(
+            "PLAINS", List.of(vanillaFarm("plains", "plains_small_farm_1")),
+            "DESERT", List.of(vanillaFarm("desert", "desert_farm_1"), vanillaFarm("desert", "desert_farm_2")),
+            "SAVANNA", List.of(vanillaFarm("savanna", "savanna_small_farm")),
+            "TAIGA", List.of(vanillaFarm("taiga", "taiga_small_farm_1")),
+            "SNOWY", List.of(vanillaFarm("snowy", "snowy_farm_1"), vanillaFarm("snowy", "snowy_farm_2")));
+
+    private static FarmTemplate vanillaFarm(String village, String name) {
+        return new FarmTemplate("minecraft:village/" + village + "/houses/" + name,
+                "minecraft:farm_" + village);
     }
 
     private record FarmTemplate(String nbtPath, String processorPath) {
@@ -88,9 +116,33 @@ public class VillageFarmSiteSelector {
         return BIOME_FARMS.getOrDefault(biomeType, List.of()).stream().map(FarmTemplate::nbtLocation).toList();
     }
 
+    /** Plans the road a farm would get, so gap farms only go where one fits. */
+    @FunctionalInterface
+    public interface FarmRoads {
+        /**
+         * The road from {@code farm} to a street while every footprint in {@code farms}
+         * stands, or null if none can be planned.
+         */
+        @Nullable
+        List<BlockPos> route(FarmPlacement farm, List<BoundingBox> farms);
+    }
+
+    /** Templates that gap farms of this biome type are chosen from. */
+    public static List<ResourceLocation> infillTemplates(String biomeType) {
+        return INFILL_FARMS.getOrDefault(biomeType, List.of()).stream().map(FarmTemplate::nbtLocation).toList();
+    }
+
     private record TemplateDetails(FarmTemplate template, int sizeX, int sizeZ) {}
 
-    private record TerrainKey(int x, int z, int footprintX, int footprintZ) {}
+    private record TerrainKey(int x, int z, int footprintX, int footprintZ, Limits limits) {}
+
+    /** How uneven a site may be. */
+    private record Limits(int relief, int wall) {
+        static final Limits NORMAL = new Limits(FarmSiteLeveling.MAX_RELIEF, FarmSiteLeveling.MAX_WALL);
+        static final Limits FALLBACK = new Limits(FarmSiteLeveling.FALLBACK_RELIEF, FarmSiteLeveling.FALLBACK_WALL);
+        /** Gap farms sit among the buildings, so they only take ground that needs little reshaping. */
+        static final Limits INFILL = new Limits(2, 2);
+    }
 
     public static final class VillageSpatialCache {
         private final Set<Block> blacklist;
@@ -123,6 +175,15 @@ public class VillageFarmSiteSelector {
         List<BoundingBox> bankExclusionBoxes() { return bankExclusionBoxes; }
         List<BoundingBox> paddedVillageBuildingBoxes() { return paddedVillageBuildingBoxes; }
         List<StructurePiece> pathPieces() { return pathPieces; }
+
+        /** Areas that farm landscaping must leave alone. */
+        List<BoundingBox> protectedBoxes() {
+            List<BoundingBox> boxes = new ArrayList<>(paddedVillageBuildingBoxes);
+            boxes.addAll(nonVillagePieceBoxes);
+            boxes.addAll(bankExclusionBoxes);
+            boxes.addAll(pipelineBuildingReservations);
+            return boxes;
+        }
 
         /** Adds pre-placement claims without repeating the expensive structure scan. */
         public VillageSpatialCache withPipelineReservations(List<BoundingBox> buildingReservations,
@@ -215,16 +276,23 @@ public class VillageFarmSiteSelector {
         long villageSeed = level.getSeed()
                 ^ ((long) center.getX() * 341873128712L)
                 ^ ((long) center.getZ() * 132897987541L);
-        return new SiteSearch(templateDetails, villageSeed);
+        List<TemplateDetails> infill = List.copyOf(buildTemplateDetails(
+                INFILL_FARMS.getOrDefault(biomeType, List.of()), level.getStructureManager()).values());
+        return new SiteSearch(templateDetails, infill.stream()
+                .sorted(Comparator.comparing((TemplateDetails details) -> details.template().nbtPath()))
+                .toList(), villageSeed);
     }
 
     /** Loaded farm templates and the placement seed for one village's site search. */
     public static final class SiteSearch {
         private final Map<FarmTemplate, TemplateDetails> templateDetails;
+        private final List<TemplateDetails> infillDetails;
         private final long villageSeed;
 
-        private SiteSearch(Map<FarmTemplate, TemplateDetails> templateDetails, long villageSeed) {
+        private SiteSearch(Map<FarmTemplate, TemplateDetails> templateDetails,
+                           List<TemplateDetails> infillDetails, long villageSeed) {
             this.templateDetails = templateDetails;
+            this.infillDetails = infillDetails;
             this.villageSeed = villageSeed;
         }
     }
@@ -302,10 +370,6 @@ public class VillageFarmSiteSelector {
             }
         }
 
-        if (candidates.isEmpty()) {
-            return Collections.emptyList();
-        }
-
         // Select by angular spread, checking overlap before acceptance.
         candidates.sort(Comparator.comparingDouble(c -> c.angle));
 
@@ -364,14 +428,7 @@ public class VillageFarmSiteSelector {
             BoundingBox spacedFarmBB = new BoundingBox(
                     farmBB.minX() - FARM_SPACING, farmBB.minY(), farmBB.minZ() - FARM_SPACING,
                     farmBB.maxX() + FARM_SPACING, farmBB.maxY(), farmBB.maxZ() + FARM_SPACING);
-            boolean overlaps = false;
-            for (BoundingBox existing : placedFootprints) {
-                if (spacedFarmBB.intersects(existing)) {
-                    overlaps = true;
-                    break;
-                }
-            }
-            if (overlaps) continue;
+            if (placedFootprints.stream().anyMatch(spacedFarmBB::intersects)) continue;
 
             placedFootprints.add(farmBB);
             placements.add(new FarmPlacement(
@@ -384,7 +441,179 @@ public class VillageFarmSiteSelector {
             ));
         }
 
+        int minimum = Math.min(MIN_FARMS, maxCount);
+        for (Limits limits : List.of(Limits.NORMAL, Limits.FALLBACK)) {
+            if (placements.size() >= minimum) break;
+            addSurroundingSites(level, templateDetails, villageBB, villageBuildingPieceBoxes,
+                    pathPieces, context, limits, minimum, placements, placedFootprints);
+        }
+        if (placements.size() < minimum) {
+            EmeraldCapitalism.LOGGER.warn("[ECAP] Village at {} has room for only {} of {} outskirt farms",
+                    center, placements.size(), minimum);
+        }
         return placements;
+    }
+
+    /**
+     * Fits small vanilla farms into the ground the village left empty inside its bounds,
+     * up to the configured count. They take no building slot and keep clear of
+     * {@code planned}, the farms already chosen.
+     *
+     * @param roads when given, a site is taken only if a road reaches it, and only if
+     *              it leaves the roads of the farms before it where they were planned
+     */
+    public List<FarmPlacement> findInfillSites(VillageTerrain level, SiteSearch search, BoundingBox villageBB,
+                                               VillageSpatialCache context, List<FarmPlacement> planned,
+                                               @Nullable FarmRoads roads) {
+        int wanted = Config.outskirtFarmsInfillCount.get();
+        if (wanted == 0 || search.infillDetails.isEmpty()) {
+            return List.of();
+        }
+        RandomSource random = RandomSource.create(search.villageSeed ^ INFILL_SEED);
+        List<BlockPos> positions = new ArrayList<>();
+        for (int x = villageBB.minX(); x <= villageBB.maxX(); x += INFILL_STEP) {
+            for (int z = villageBB.minZ(); z <= villageBB.maxZ(); z += INFILL_STEP) {
+                positions.add(new BlockPos(x, 0, z));
+            }
+        }
+        // Shuffled so the farms scatter through the village instead of filling one corner.
+        for (int i = positions.size() - 1; i > 0; i--) {
+            Collections.swap(positions, i, random.nextInt(i + 1));
+        }
+
+        List<BoundingBox> keptClear = new ArrayList<>();
+        List<BoundingBox> farms = new ArrayList<>();
+        for (FarmPlacement farm : planned) {
+            keptClear.add(footprint(farm.origin().getX(), farm.origin().getZ(),
+                    farm.footprintX(), farm.footprintZ(), FARM_SPACING));
+            farms.add(footprint(farm.origin().getX(), farm.origin().getZ(),
+                    farm.footprintX(), farm.footprintZ(), 0));
+        }
+        Set<Long> roadColumns = new HashSet<>();
+        if (roads != null) {
+            for (FarmPlacement farm : planned) {
+                addColumns(roadColumns, roads.route(farm, farms));
+            }
+        }
+        int unreachable = 0;
+        List<FarmPlacement> placements = new ArrayList<>();
+        for (BlockPos position : positions) {
+            if (placements.size() >= wanted) break;
+            TemplateDetails details = search.infillDetails.get(random.nextInt(search.infillDetails.size()));
+            Rotation rotation = Rotation.values()[random.nextInt(Rotation.values().length)];
+            boolean turned = rotation == Rotation.CLOCKWISE_90 || rotation == Rotation.COUNTERCLOCKWISE_90;
+            int footprintX = turned ? details.sizeZ() : details.sizeX();
+            int footprintZ = turned ? details.sizeX() : details.sizeZ();
+            int x = position.getX();
+            int z = position.getZ();
+            BoundingBox farm = footprint(x, z, footprintX, footprintZ, 0);
+            if (farm.maxX() > villageBB.maxX() || farm.maxZ() > villageBB.maxZ()
+                    || keptClear.stream().anyMatch(farm::intersects)
+                    || context.paddedVillageBuildingBoxes().stream().anyMatch(farm::intersects)
+                    || countPathOverlap(x, z, footprintX, footprintZ, context.pathPieces()) > 0
+                    || !isTerrainSuitable(level, x, z, footprintX, footprintZ,
+                            context.paddedVillageBuildingBoxes(), context, Limits.INFILL)
+                    || overlapsExistingPathSurface(level, x, z, footprintX, footprintZ)
+                    || coversAny(farm, roadColumns)) {
+                continue;
+            }
+            int surfaceY = level.getHeight(Heightmap.Types.WORLD_SURFACE,
+                    x + footprintX / 2, z + footprintZ / 2) - 1;
+            FarmPlacement placement = new FarmPlacement(new BlockPos(x, surfaceY, z),
+                    details.template().nbtLocation(), details.template().processorLocation(),
+                    rotation, footprintX, footprintZ, true);
+            farms.add(farm);
+            if (roads != null) {
+                List<BlockPos> road = roads.route(placement, farms);
+                if (road == null) {
+                    farms.remove(farms.size() - 1);
+                    if (++unreachable >= MAX_UNREACHABLE_GAPS) break;
+                    continue;
+                }
+                addColumns(roadColumns, road);
+            }
+            keptClear.add(footprint(x, z, footprintX, footprintZ, INFILL_SPACING));
+            placements.add(placement);
+        }
+        return placements;
+    }
+
+    private static void addColumns(Set<Long> columns, @Nullable List<BlockPos> road) {
+        if (road != null) {
+            for (BlockPos cell : road) {
+                columns.add(ChunkPos.asLong(cell.getX(), cell.getZ()));
+            }
+        }
+    }
+
+    private static boolean coversAny(BoundingBox box, Set<Long> columns) {
+        for (int x = box.minX(); x <= box.maxX(); x++) {
+            for (int z = box.minZ(); z <= box.maxZ(); z++) {
+                if (columns.contains(ChunkPos.asLong(x, z))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static BoundingBox footprint(int x, int z, int footprintX, int footprintZ, int margin) {
+        return new BoundingBox(x - margin, 0, z - margin,
+                x + footprintX - 1 + margin, 255, z + footprintZ - 1 + margin);
+    }
+
+    /**
+     * Adds farms until {@code wanted} by trying every position around the village, nearest
+     * its middle first, and every template, smallest first. Used when the preferred
+     * candidates leave a village short.
+     */
+    private void addSurroundingSites(VillageTerrain level, Map<FarmTemplate, TemplateDetails> templateDetails,
+                                     BoundingBox villageBB, List<BoundingBox> buildingPieceBoxes,
+                                     List<StructurePiece> pathPieces, VillageSpatialCache context,
+                                     Limits limits, int wanted, List<FarmPlacement> placements,
+                                     List<BoundingBox> placedFootprints) {
+        List<TemplateDetails> smallestFirst = templateDetails.values().stream()
+                .sorted(Comparator.<TemplateDetails>comparingInt(d -> d.sizeX() * d.sizeZ())
+                        .thenComparing(d -> d.template().nbtPath()))
+                .toList();
+        BlockPos middle = villageBB.getCenter();
+        List<BlockPos> positions = new ArrayList<>();
+        for (int x = villageBB.minX() - FALLBACK_REACH; x <= villageBB.maxX() + FALLBACK_REACH; x += FALLBACK_STEP) {
+            for (int z = villageBB.minZ() - FALLBACK_REACH; z <= villageBB.maxZ() + FALLBACK_REACH; z += FALLBACK_STEP) {
+                positions.add(new BlockPos(x, 0, z));
+            }
+        }
+        positions.sort(Comparator.comparingInt(position -> Math.abs(position.getX() - middle.getX())
+                + Math.abs(position.getZ() - middle.getZ())));
+
+        for (BlockPos position : positions) {
+            for (TemplateDetails details : smallestFirst) {
+                for (Rotation rotation : List.of(Rotation.NONE, Rotation.CLOCKWISE_90)) {
+                    if (placements.size() >= wanted) return;
+                    boolean turned = rotation != Rotation.NONE;
+                    int footprintX = turned ? details.sizeZ() : details.sizeX();
+                    int footprintZ = turned ? details.sizeX() : details.sizeZ();
+                    int x = position.getX();
+                    int z = position.getZ();
+                    BoundingBox spaced = new BoundingBox(
+                            x - FARM_SPACING, 0, z - FARM_SPACING,
+                            x + footprintX - 1 + FARM_SPACING, 255, z + footprintZ - 1 + FARM_SPACING);
+                    if (placedFootprints.stream().anyMatch(spaced::intersects)
+                            || countPathOverlap(x, z, footprintX, footprintZ, pathPieces) > 0
+                            || !isTerrainSuitable(level, x, z, footprintX, footprintZ,
+                                    buildingPieceBoxes, context, limits)
+                            || overlapsExistingPathSurface(level, x, z, footprintX, footprintZ)) {
+                        continue;
+                    }
+                    int surfaceY = level.getHeight(Heightmap.Types.WORLD_SURFACE,
+                            x + footprintX / 2, z + footprintZ / 2) - 1;
+                    placedFootprints.add(new BoundingBox(x, 0, z, x + footprintX - 1, 255, z + footprintZ - 1));
+                    placements.add(new FarmPlacement(new BlockPos(x, surfaceY, z),
+                            details.template().nbtLocation(), details.template().processorLocation(),
+                            rotation, footprintX, footprintZ));
+                }
+            }
+        }
     }
 
     // Path piece detection
@@ -623,7 +852,7 @@ public class VillageFarmSiteSelector {
             return null;
         }
         if (!isTerrainSuitable(level, x, z, footprintX, footprintZ,
-                buildingPieceBoxes, context)) {
+                buildingPieceBoxes, context, Limits.NORMAL)) {
             return null;
         }
         // Terrain validation above ensures every footprint chunk is available
@@ -688,15 +917,15 @@ public class VillageFarmSiteSelector {
 
     /** Validates terrain and structure constraints for a candidate footprint. */
     private boolean isTerrainSuitable(VillageTerrain level, int x, int z, int footprintX, int footprintZ,
-                                       List<BoundingBox> buildingPieceBoxes, 
-                                       VillageSpatialCache context) {
-        TerrainKey key = new TerrainKey(x, z, footprintX, footprintZ);
+                                       List<BoundingBox> buildingPieceBoxes,
+                                       VillageSpatialCache context, Limits limits) {
+        TerrainKey key = new TerrainKey(x, z, footprintX, footprintZ, limits);
         Boolean cached = context.terrainSuitability.get(key);
         if (cached != null) {
             return cached;
         }
         boolean suitable = evaluateTerrainSuitability(
-                level, x, z, footprintX, footprintZ, buildingPieceBoxes, context);
+                level, x, z, footprintX, footprintZ, buildingPieceBoxes, context, limits);
         context.terrainSuitability.put(key, suitable);
         return suitable;
     }
@@ -704,7 +933,7 @@ public class VillageFarmSiteSelector {
     private boolean evaluateTerrainSuitability(VillageTerrain level, int x, int z,
                                                 int footprintX, int footprintZ,
                                                 List<BoundingBox> buildingPieceBoxes,
-                                                VillageSpatialCache context) {
+                                                VillageSpatialCache context, Limits limits) {
         if (overlapsPipelineReservation(x, z, footprintX, footprintZ, context)) {
             return false;
         }
@@ -723,19 +952,13 @@ public class VillageFarmSiteSelector {
         }
 
         int sampleStep = 3;
-        int minY = Integer.MAX_VALUE;
-        int maxY = Integer.MIN_VALUE;
         int totalSamples = 0;
         int badSamples = 0;
-        List<Integer> heights = new ArrayList<>();
 
         for (int sx = x; sx < x + footprintX; sx += sampleStep) {
             for (int sz = z; sz < z + footprintZ; sz += sampleStep) {
                 totalSamples++;
                 int surfaceY = level.getHeight(Heightmap.Types.WORLD_SURFACE, sx, sz) - 1;
-                minY = Math.min(minY, surfaceY);
-                maxY = Math.max(maxY, surfaceY);
-                heights.add(surfaceY);
 
                 BlockPos surfacePos = new BlockPos(sx, surfaceY, sz);
                 BlockState surfaceState = level.getBlockState(surfacePos);
@@ -767,38 +990,6 @@ public class VillageFarmSiteSelector {
             return false;
         }
 
-        if (maxY - minY > 10) {
-            return false;
-        }
-
-        int medianY = minY;
-        if (!heights.isEmpty()) {
-            Collections.sort(heights);
-            medianY = heights.get(heights.size() / 2);
-        }
-
-        // Reject sites with steep embankments around the footprint, which tend to
-        // cause farms to look partially buried into nearby hills after leveling.
-        int ringSamples = 0;
-        int highWallSamples = 0;
-        int ringPad = 2;
-        for (int sx = x - ringPad; sx <= x + footprintX - 1 + ringPad; sx += sampleStep) {
-            for (int sz = z - ringPad; sz <= z + footprintZ - 1 + ringPad; sz += sampleStep) {
-                boolean insideFootprint = sx >= x && sx < x + footprintX && sz >= z && sz < z + footprintZ;
-                if (insideFootprint) {
-                    continue;
-                }
-                ringSamples++;
-                int ringY = level.getHeight(Heightmap.Types.WORLD_SURFACE, sx, sz) - 1;
-                if (ringY - medianY >= 4) {
-                    highWallSamples++;
-                }
-            }
-        }
-        if (ringSamples > 0 && highWallSamples * 5 > ringSamples * 2) {
-            return false;
-        }
-
         // Check overlap with individual building pieces only (NOT the overall village BB).
         // Path pieces are excluded: farms are allowed to be adjacent to/near paths.
         BoundingBox farmBB = new BoundingBox(x, 0, z, x + footprintX - 1, 255, z + footprintZ - 1);
@@ -819,7 +1010,66 @@ public class VillageFarmSiteSelector {
             return false;
         }
 
+        // Reads every column, so it runs after the cheaper rejections.
+        return isGroundLevelEnough(level, x, z, footprintX, footprintZ, limits);
+    }
+
+    /**
+     * Whether a farm can be leveled here: the footprint is not too uneven and no ground
+     * beside it stands too high above the platform to be graded into a slope.
+     */
+    public static boolean isGroundLevelEnough(VillageTerrain level, int x, int z,
+                                              int footprintX, int footprintZ) {
+        return isGroundLevelEnough(level, x, z, footprintX, footprintZ, Limits.NORMAL);
+    }
+
+    private static boolean isGroundLevelEnough(VillageTerrain level, int x, int z,
+                                               int footprintX, int footprintZ, Limits limits) {
+        int[] heights = new int[footprintX * footprintZ];
+        int minY = Integer.MAX_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        for (int dx = 0; dx < footprintX; dx++) {
+            for (int dz = 0; dz < footprintZ; dz++) {
+                int height = groundHeight(level, x + dx, z + dz);
+                heights[dx * footprintZ + dz] = height;
+                minY = Math.min(minY, height);
+                maxY = Math.max(maxY, height);
+                if (maxY - minY > limits.relief()) {
+                    return false;
+                }
+            }
+        }
+
+        int wallY = FarmSiteLeveling.platformY(heights) + limits.wall();
+        for (int sx = x - WALL_CHECK_MARGIN; sx < x + footprintX + WALL_CHECK_MARGIN; sx++) {
+            for (int sz = z - WALL_CHECK_MARGIN; sz < z + footprintZ + WALL_CHECK_MARGIN; sz++) {
+                if (sx >= x && sx < x + footprintX && sz >= z && sz < z + footprintZ) {
+                    continue;
+                }
+                if (level.hasChunk(sx >> 4, sz >> 4) && groundHeight(level, sx, sz) > wallY) {
+                    return false;
+                }
+            }
+        }
         return true;
+    }
+
+    /**
+     * The y of the top ground or fluid block of a column. Trees and plants are not
+     * ground: a farm leveled to them would sit in the air. The downward scan stays
+     * inside the block window a terrain snapshot captures.
+     */
+    static int groundHeight(VillageTerrain level, int x, int z) {
+        int top = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int depth = 0; depth <= MAX_TREE_SCAN; depth++) {
+            BlockState state = level.getBlockState(pos.set(x, top - depth, z));
+            if (!state.getFluidState().isEmpty()
+                    || !(state.canBeReplaced() || state.is(BlockTags.LOGS) || state.is(BlockTags.LEAVES))) {
+                return top - depth;
+            }
+        }
+        return top;
     }
 
     // Structure overlap checks
